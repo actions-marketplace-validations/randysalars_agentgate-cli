@@ -3,7 +3,7 @@ description: 'Zero-dependency AI agent and MCP security auditor with secret and 
 author: 'rsalars'
 branding:
   icon: 'shield'
-  color: 'teal'
+  color: 'green'
 
 inputs:
   target-dir:
