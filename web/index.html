@@ -105,6 +105,17 @@
             <span class="tab-index" aria-hidden="true">03</span>
             <span>Swarm Budget &amp; Policy Generator</span>
           </button>
+          <button
+            type="button"
+            class="tab-btn"
+            role="tab"
+            id="tab-lockfile"
+            aria-selected="false"
+            aria-controls="panel-lockfile"
+            tabindex="-1">
+            <span class="tab-index" aria-hidden="true">04</span>
+            <span>MCP Lockfile &amp; Rug-Pull Diff</span>
+          </button>
         </div>
       </div>
 
@@ -385,6 +396,116 @@
                 <button type="button" class="btn btn-secondary" id="copy-proxy-cmd-btn">Copy Command</button>
               </div>
               <pre class="code-block"><code id="proxy-cmd-preview"></code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: MCP LOCKFILE & RUG-PULL DIFF -->
+      <section
+        id="panel-lockfile"
+        class="tab-panel"
+        role="tabpanel"
+        aria-labelledby="tab-lockfile"
+        hidden>
+        <div class="lockfile-layout">
+          <div class="section-head">
+            <div>
+              <h2>MCP Schema Lockfile &amp; Rug-Pull Diff Verifier</h2>
+              <p class="hint-text">Pin a trusted <code>tools/list</code> snapshot with canonical SHA-256 hashes and detect silent tool drift or prompt poisoning.</p>
+            </div>
+            <div class="action-row">
+              <button type="button" class="btn btn-secondary" id="lockfile-clear-btn">Clear</button>
+              <button type="button" class="btn btn-primary" id="lockfile-verify-btn">Verify Manifests</button>
+            </div>
+          </div>
+
+          <div class="preset-bar" role="group" aria-label="Lockfile verification presets">
+            <span class="preset-label">Presets:</span>
+            <button type="button" class="chip-btn" data-lock-preset="rugpull">Rug-Pull Poisoning Demo</button>
+            <button type="button" class="chip-btn" data-lock-preset="clean">Clean Matching Manifest</button>
+          </div>
+
+          <div class="lockfile-editors-grid">
+            <div class="lockfile-editor-col">
+              <div class="lockfile-col-head">
+                <label for="lock-baseline-input" class="field-label">Baseline <code>tools/list</code> Manifest</label>
+                <span class="mono-meta">Trusted snapshot</span>
+              </div>
+              <textarea
+                id="lock-baseline-input"
+                class="code-textarea lock-textarea"
+                spellcheck="false"
+                rows="14"
+                placeholder="Paste trusted MCP tools/list JSON ([...], { tools: [...] }, or { result: { tools: [...] } })..."></textarea>
+              <div class="editor-meta">
+                <span id="lock-baseline-stats" class="mono-meta">0 tools · 0 lines</span>
+                <span class="mono-meta">Canonical sorted-key SHA-256</span>
+              </div>
+            </div>
+
+            <div class="lockfile-editor-col">
+              <div class="lockfile-col-head">
+                <label for="lock-current-input" class="field-label">Current <code>tools/list</code> Manifest</label>
+                <span class="mono-meta">Live server response</span>
+              </div>
+              <textarea
+                id="lock-current-input"
+                class="code-textarea lock-textarea"
+                spellcheck="false"
+                rows="14"
+                placeholder="Paste current MCP tools/list JSON to verify against baseline..."></textarea>
+              <div class="editor-meta">
+                <span id="lock-current-stats" class="mono-meta">0 tools · 0 lines</span>
+                <span class="mono-meta">Verified 100% locally</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="lock-status-banner" class="verdict-banner verdict-allow" aria-live="polite">
+            <div class="verdict-top">
+              <span class="verdict-badge" id="lock-status-badge">VERIFIED</span>
+              <span class="verdict-category" id="lock-status-title">PASS: Verified (0 drift, 0 poisoning)</span>
+            </div>
+            <p class="verdict-reason" id="lock-status-reason">Baseline and current MCP tool schemas match canonically.</p>
+            <div class="lock-counts-strip" aria-label="Lockfile verification summary counts">
+              <div class="sev-pill lock-pill lock-pill-added">
+                <span class="sev-name">Added</span>
+                <span class="sev-count" id="lock-count-added">0</span>
+              </div>
+              <div class="sev-pill lock-pill lock-pill-removed">
+                <span class="sev-name">Removed</span>
+                <span class="sev-count" id="lock-count-removed">0</span>
+              </div>
+              <div class="sev-pill lock-pill lock-pill-modified">
+                <span class="sev-name">Modified</span>
+                <span class="sev-count" id="lock-count-modified">0</span>
+              </div>
+              <div class="sev-pill lock-pill lock-pill-poisoned">
+                <span class="sev-name">Poisoned</span>
+                <span class="sev-count" id="lock-count-poisoned">0</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="lockfile-results-grid">
+            <div class="findings-panel">
+              <div class="findings-header">
+                <h3>Diff &amp; Poisoning Findings</h3>
+                <span class="mono-meta" id="lock-diff-total">0 findings</span>
+              </div>
+              <div id="lock-diff-list" class="findings-list" aria-live="polite"></div>
+            </div>
+
+            <div class="code-card lockfile-preview-card">
+              <div class="code-card-head">
+                <div>
+                  <h3><code>agentgate.lock.json</code> Preview</h3>
+                  <p class="hint-text">Canonical SHA-256 lockfile generated from the Baseline manifest.</p>
+                </div>
+                <button type="button" class="btn btn-secondary" id="copy-lockfile-btn">Copy Lockfile JSON</button>
+              </div>
+              <pre class="code-block lockfile-code-block"><code id="lockfile-json-preview"></code></pre>
             </div>
           </div>
         </div>

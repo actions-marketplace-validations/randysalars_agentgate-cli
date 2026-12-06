@@ -392,9 +392,10 @@ test('End-to-end CLI commands execute expected workflows and exit codes', async 
   assert.equal(helpRes.code, 0);
   assert.match(helpRes.stdout, /Usage:/);
 
+  const expectedVersion = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')).version;
   const verRes = await runCli(['--version']);
   assert.equal(verRes.code, 0);
-  assert.equal(verRes.stdout.trim(), '0.1.0');
+  assert.equal(verRes.stdout.trim(), expectedVersion);
 
   // audit . --fail-on high
   const auditRes = await runCli(['audit', '.', '--fail-on', 'high']);

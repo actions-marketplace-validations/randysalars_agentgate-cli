@@ -9,8 +9,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { auditDirectory } from '../src/audit.js';
+import { ApprovalQueue } from '../src/approval.js';
 import { BudgetGuard } from '../src/budget.js';
-import { formatAuditJson, formatAuditSarif, formatAuditText } from '../src/formatters.js';
+import {
+  formatAuditHtml,
+  formatAuditJson,
+  formatAuditMarkdown,
+  formatAuditSarif,
+  formatAuditText,
+} from '../src/formatters.js';
 import { AuditLedger, verifyLedgerFile } from '../src/ledger.js';
 import { createLockfile, verifyLockfile } from '../src/lock.js';
 import {
@@ -42,7 +49,7 @@ function printHelp() {
   console.log(`agentgate v${version} - AI agent & MCP security firewall, auditor, and budget guard
 
 Usage:
-  agentgate audit [dir] [--json] [--sarif] [--fail-on critical|high|medium|low|none] [--include-fixtures]
+  agentgate audit [dir] [--json] [--sarif] [--markdown] [--html] [--github-summary] [--fail-on critical|high|medium|low|none] [--include-fixtures]
   agentgate check --command "<cmd>" [--policy <file>] [--hook claude] [--json]
   agentgate check --tool <name> [--args '<json>'] [--policy <file>] [--hook claude] [--json]
   agentgate init-policy [--out agentgate.policy.json] [--force]
@@ -51,7 +58,8 @@ Usage:
   agentgate verify-lock <lockfile> <tools.json> [--json]
   agentgate ledger verify <ledger.jsonl> [--json]
   agentgate proxy --mode stdio --upstream-cmd <cmd> [--upstream-arg <arg>...] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>]
-  agentgate proxy --mode http [--host 127.0.0.1] [--port 8787] --upstream-url <url> [--auth-token-env <VAR>] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>]
+  agentgate proxy --mode http [--host 127.0.0.1] [--port 8787] --upstream-url <url> [--auth-token-env <VAR>] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>] [--enable-approvals] [--approval-webhook <url>]
+  agentgate approvals <list|approve|deny> [id] --url <http://127.0.0.1:8787> [--auth-token-env <VAR>] [--note "<text>"] [--json]
   agentgate run [--policy <file>] [--ledger <file>] -- <cmd...>
   agentgate --help | --version`);
 }
@@ -65,7 +73,18 @@ function parseArgs(argv) {
   const multiFlags = {};
   const positionals = [];
 
-  const booleanFlags = new Set(['help', 'version', 'json', 'sarif', 'include-fixtures', 'force']);
+  const booleanFlags = new Set([
+    'help',
+    'version',
+    'json',
+    'sarif',
+    'markdown',
+    'html',
+    'github-summary',
+    'enable-approvals',
+    'include-fixtures',
+    'force',
+  ]);
   const valueFlags = new Set([
     'fail-on',
     'policy',
@@ -87,6 +106,10 @@ function parseArgs(argv) {
     'port',
     'upstream-url',
     'auth-token-env',
+    'approval-webhook',
+    'url',
+    'note',
+    'actor',
   ]);
 
   for (let i = 0; i < beforeDash.length; i++) {
@@ -187,8 +210,21 @@ async function handleAudit(positionals, flags) {
     console.log(formatAuditJson(report));
   } else if (flags.sarif) {
     console.log(formatAuditSarif(report, { version: getVersion() }));
+  } else if (flags.markdown) {
+    console.log(formatAuditMarkdown(report));
+  } else if (flags.html) {
+    console.log(formatAuditHtml(report, { version: getVersion() }));
   } else {
     console.log(formatAuditText(report, { color: Boolean(process.stdout.isTTY) }));
+  }
+
+  if (flags['github-summary'] && process.env.GITHUB_STEP_SUMMARY && process.env.GITHUB_STEP_SUMMARY.trim().length > 0) {
+    const summaryPath = path.resolve(process.env.GITHUB_STEP_SUMMARY.trim());
+    if (fs.existsSync(summaryPath) && fs.lstatSync(summaryPath).isSymbolicLink()) {
+      throw new Error(`Refusing to write symlink GITHUB_STEP_SUMMARY: ${summaryPath}`);
+    }
+    fs.mkdirSync(path.dirname(summaryPath), { recursive: true });
+    fs.appendFileSync(summaryPath, `${formatAuditMarkdown(report)}\n`, 'utf8');
   }
 
   if (failOn !== 'none') {
@@ -454,6 +490,12 @@ async function handleProxy(flags, multiFlags) {
     authToken = tokenVal;
   }
 
+  const enableApprovals =
+    Boolean(flags['enable-approvals']) || typeof flags['approval-webhook'] === 'string';
+  const webhookUrl =
+    typeof flags['approval-webhook'] === 'string' ? flags['approval-webhook'] : null;
+  const approvalQueue = enableApprovals ? new ApprovalQueue({ webhookUrl }) : null;
+
   const srv = await startHttpProxy({
     host,
     port,
@@ -463,6 +505,8 @@ async function handleProxy(flags, multiFlags) {
     budgetGuard,
     ledger,
     lockfile,
+    approvalQueue,
+    enableApprovals,
   });
 
   console.log(`AgentGate HTTP proxy listening on ${srv.url} -> ${upstreamUrl}`);
@@ -472,6 +516,92 @@ async function handleProxy(flags, multiFlags) {
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
+}
+
+async function handleApprovals(positionals, flags) {
+  const action = typeof positionals[1] === 'string' ? positionals[1].toLowerCase() : '';
+  if (action !== 'list' && action !== 'approve' && action !== 'deny') {
+    throw new Error(
+      'Usage: agentgate approvals <list|approve|deny> [id] --url <http://127.0.0.1:8787> [--auth-token-env <VAR>] [--note "<text>"] [--json]',
+    );
+  }
+
+  const rawUrl =
+    typeof flags.url === 'string' && flags.url.trim().length > 0
+      ? flags.url.trim()
+      : 'http://127.0.0.1:8787';
+  let baseUrl;
+  try {
+    baseUrl = new URL(rawUrl);
+  } catch (err) {
+    throw new Error(`Invalid --url "${rawUrl}": ${err.message}`);
+  }
+  if (baseUrl.protocol !== 'http:' && baseUrl.protocol !== 'https:') {
+    throw new Error(`Unsupported --url protocol "${baseUrl.protocol}": expected http: or https:`);
+  }
+
+  const headers = { accept: 'application/json' };
+  if (typeof flags['auth-token-env'] === 'string') {
+    const envVarName = flags['auth-token-env'];
+    const tokenVal = process.env[envVarName];
+    if (!tokenVal || tokenVal.trim().length === 0) {
+      throw new Error(`Auth token environment variable "${envVarName}" is unset or empty`);
+    }
+    headers.authorization = `Bearer ${tokenVal}`;
+  }
+
+  if (action === 'list') {
+    const endpoint = new URL('/approvals', baseUrl);
+    const res = await fetch(endpoint, { method: 'GET', headers });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data?.error || `Failed to list approvals (HTTP ${res.status})`);
+    }
+    if (flags.json) {
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    const approvals = Array.isArray(data?.approvals) ? data.approvals : [];
+    if (approvals.length === 0) {
+      console.log('No approval tickets.');
+      return;
+    }
+    for (const t of approvals) {
+      console.log(
+        `[${String(t.status || 'unknown').toUpperCase()}] ${t.id} tool=${t.toolName} expires=${t.expiresAt}${t.reason ? ` reason=${t.reason}` : ''}`,
+      );
+    }
+    return;
+  }
+
+  const id = positionals[2];
+  if (!id || typeof id !== 'string') {
+    throw new Error(`approvals ${action} requires <id>`);
+  }
+  const endpoint = new URL(`/approvals/${encodeURIComponent(id)}/${action}`, baseUrl);
+  const actor =
+    typeof flags.actor === 'string' && flags.actor.trim().length > 0 ? flags.actor.trim() : 'operator';
+  const note = typeof flags.note === 'string' ? flags.note : '';
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ actor, note }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.error || `Failed to ${action} ticket ${id} (HTTP ${res.status})`);
+  }
+
+  if (flags.json) {
+    console.log(JSON.stringify(data, null, 2));
+  } else {
+    const ticket = data?.ticket || {};
+    console.log(`Approval ${ticket.id || id}: ${ticket.status || action} (${ticket.toolName || 'unknown'})`);
+  }
 }
 
 async function handleRun(flags, afterDash) {
@@ -557,6 +687,9 @@ async function main() {
       break;
     case 'proxy':
       await handleProxy(flags, multiFlags);
+      break;
+    case 'approvals':
+      await handleApprovals(positionals, flags);
       break;
     case 'run':
       await handleRun(flags, afterDash);

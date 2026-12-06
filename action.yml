@@ -1,0 +1,124 @@
+name: 'AgentGate AI & MCP Security Audit'
+description: 'Zero-dependency AI agent and MCP security auditor with secret and prompt-injection detection, SARIF 2.1.0, HTML reports, and SHA-256 tool lockfile verification.'
+author: 'rsalars'
+branding:
+  icon: 'shield'
+  color: 'teal'
+
+inputs:
+  target-dir:
+    description: 'Directory or file to audit for MCP configs, agent permissions, instruction docs, and workflows.'
+    required: false
+    default: '.'
+  fail-on:
+    description: 'Minimum severity level that fails the workflow step (critical, high, medium, low, or none).'
+    required: false
+    default: 'high'
+  sarif-file:
+    description: 'Optional output path for SARIF 2.1.0 report (for github/codeql-action/upload-sarif).'
+    required: false
+    default: ''
+  html-file:
+    description: 'Optional output path for self-contained offline HTML audit report.'
+    required: false
+    default: ''
+  github-summary:
+    description: 'Append Markdown audit scorecard to GITHUB_STEP_SUMMARY (true or false).'
+    required: false
+    default: 'true'
+  lockfile:
+    description: 'Optional path to agentgate.lock.json for SHA-256 MCP tool schema verification (requires tools-file).'
+    required: false
+    default: ''
+  tools-file:
+    description: 'Optional path to current MCP tools/list JSON manifest to verify against lockfile.'
+    required: false
+    default: ''
+  node-version:
+    description: 'Node.js version to configure when running the composite action (>=20).'
+    required: false
+    default: '22'
+
+outputs:
+  score:
+    description: 'AgentGate audit score from 0 to 100.'
+    value: ${{ steps.audit.outputs.score }}
+  grade:
+    description: 'AgentGate audit letter grade from A to F.'
+    value: ${{ steps.audit.outputs.grade }}
+  findings-total:
+    description: 'Total number of security findings detected.'
+    value: ${{ steps.audit.outputs.findings-total }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Run AgentGate audit and lockfile verification
+      id: audit
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_TARGET_DIR: ${{ inputs.target-dir }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_HTML_FILE: ${{ inputs.html-file }}
+        INPUT_GITHUB_SUMMARY: ${{ inputs.github-summary }}
+        INPUT_LOCKFILE: ${{ inputs.lockfile }}
+        INPUT_TOOLS_FILE: ${{ inputs.tools-file }}
+      run: |
+        set -euo pipefail
+        CLI="${ACTION_PATH}/bin/agentgate.js"
+
+        REPORT_JSON="$(node "$CLI" audit "$INPUT_TARGET_DIR" --json --fail-on none)"
+        if [ -n "${GITHUB_OUTPUT:-}" ]; then
+          printf '%s' "$REPORT_JSON" | node -e "
+            let buf = '';
+            process.stdin.on('data', (c) => { buf += c; });
+            process.stdin.on('end', () => {
+              const r = JSON.parse(buf);
+              process.stdout.write('score=' + (r.score ?? 100) + '\n');
+              process.stdout.write('grade=' + (r.grade ?? 'A') + '\n');
+              process.stdout.write('findings-total=' + (r.summary?.total ?? 0) + '\n');
+            });
+          " >> "$GITHUB_OUTPUT"
+        fi
+
+        if [ -n "$INPUT_SARIF_FILE" ]; then
+          mkdir -p "$(dirname "$INPUT_SARIF_FILE")"
+          node "$CLI" audit "$INPUT_TARGET_DIR" --sarif --fail-on none > "$INPUT_SARIF_FILE"
+        fi
+
+        if [ -n "$INPUT_HTML_FILE" ]; then
+          mkdir -p "$(dirname "$INPUT_HTML_FILE")"
+          node "$CLI" audit "$INPUT_TARGET_DIR" --html --fail-on none > "$INPUT_HTML_FILE"
+        fi
+
+        AUDIT_ARGS=(audit "$INPUT_TARGET_DIR" --fail-on "$INPUT_FAIL_ON")
+        if [ "$INPUT_GITHUB_SUMMARY" = "true" ]; then
+          AUDIT_ARGS+=(--github-summary)
+        fi
+
+        AUDIT_EXIT=0
+        node "$CLI" "${AUDIT_ARGS[@]}" || AUDIT_EXIT=$?
+
+        LOCK_EXIT=0
+        if [ -n "$INPUT_LOCKFILE" ] || [ -n "$INPUT_TOOLS_FILE" ]; then
+          if [ -z "$INPUT_LOCKFILE" ] || [ -z "$INPUT_TOOLS_FILE" ]; then
+            echo "::error::Both lockfile and tools-file inputs must be provided together."
+            LOCK_EXIT=1
+          else
+            node "$CLI" verify-lock "$INPUT_LOCKFILE" "$INPUT_TOOLS_FILE" || LOCK_EXIT=$?
+          fi
+        fi
+
+        if [ "$AUDIT_EXIT" -ne 0 ]; then
+          exit "$AUDIT_EXIT"
+        fi
+        if [ "$LOCK_EXIT" -ne 0 ]; then
+          exit "$LOCK_EXIT"
+        fi

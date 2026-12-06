@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import readline from 'node:readline';
+import { ApprovalQueue } from './approval.js';
 import { BudgetGuard } from './budget.js';
 import { verifyLockfile } from './lock.js';
 import { DEFAULT_POLICY, evaluateToolCall, sanitizeEnv } from './policy.js';
@@ -63,10 +64,16 @@ function logLedger(ledger, record) {
 
 /**
  * Creates a reusable MCP JSON-RPC 2.0 request/response firewall interceptor.
- * @param {{ policy?: object, budgetGuard?: BudgetGuard, ledger?: object|null, lockfile?: object|null }} [options={}]
+ * @param {{ policy?: object, budgetGuard?: BudgetGuard, ledger?: object|null, lockfile?: object|null, approvalQueue?: ApprovalQueue|null }} [options={}]
  * @returns {{ handleRequest: Function, handleResponse: Function }}
  */
-export function createMcpInterceptor({ policy, budgetGuard, ledger = null, lockfile = null } = {}) {
+export function createMcpInterceptor({
+  policy,
+  budgetGuard,
+  ledger = null,
+  lockfile = null,
+  approvalQueue = null,
+} = {}) {
   const effectivePolicy = policy || DEFAULT_POLICY;
   const effectiveBudget = budgetGuard || new BudgetGuard(effectivePolicy.budget);
 
@@ -99,11 +106,38 @@ export function createMcpInterceptor({ policy, budgetGuard, ledger = null, lockf
 
     const params = rpcObj.params && typeof rpcObj.params === 'object' ? rpcObj.params : {};
     const toolName = params.name;
-    const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+    const rawArgs =
+      params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
+        ? params.arguments
+        : {};
+
+    let approvalId = null;
+    const args = { ...rawArgs };
+    if (approvalQueue) {
+      if (typeof params._agentgateApprovalId === 'string' && params._agentgateApprovalId.trim().length > 0) {
+        approvalId = params._agentgateApprovalId.trim();
+      } else if (
+        typeof rawArgs._agentgateApprovalId === 'string' &&
+        rawArgs._agentgateApprovalId.trim().length > 0
+      ) {
+        approvalId = rawArgs._agentgateApprovalId.trim();
+      }
+      delete args._agentgateApprovalId;
+      if (Object.prototype.hasOwnProperty.call(params, '_agentgateApprovalId')) {
+        delete params._agentgateApprovalId;
+      }
+      if (
+        params.arguments &&
+        typeof params.arguments === 'object' &&
+        Object.prototype.hasOwnProperty.call(params.arguments, '_agentgateApprovalId')
+      ) {
+        delete params.arguments._agentgateApprovalId;
+      }
+    }
 
     // 1. Policy & argument firewall evaluation
     const evalRes = evaluateToolCall(toolName, args, effectivePolicy);
-    if (evalRes.decision === 'deny' || evalRes.decision === 'require_approval') {
+    if (evalRes.decision === 'deny') {
       logLedger(ledger, {
         event: 'tools/call',
         decision: evalRes.decision,
@@ -127,6 +161,142 @@ export function createMcpInterceptor({ policy, budgetGuard, ledger = null, lockf
           },
         },
       };
+    }
+
+    if (evalRes.decision === 'require_approval') {
+      if (!approvalQueue) {
+        logLedger(ledger, {
+          event: 'tools/call',
+          decision: evalRes.decision,
+          tool: typeof toolName === 'string' ? toolName : null,
+          args,
+          reason: evalRes.reason,
+          metadata: {
+            rpcId: rpcObj.id ?? null,
+            matchedRules: evalRes.matchedRules,
+          },
+        });
+        return {
+          allow: false,
+          decision: evalRes.decision,
+          error: {
+            code: -32003,
+            message: `AgentGate ${evalRes.decision}: ${evalRes.reason}`,
+            data: {
+              decision: evalRes.decision,
+              matchedRules: evalRes.matchedRules,
+            },
+          },
+        };
+      }
+
+      if (approvalId) {
+        const consumeRes = approvalQueue.consume(approvalId, { toolName, args });
+        if (!consumeRes.ok) {
+          logLedger(ledger, {
+            event: 'approval_rejected',
+            decision: 'deny',
+            tool: typeof toolName === 'string' ? toolName : null,
+            args,
+            reason: consumeRes.reason,
+            metadata: {
+              rpcId: rpcObj.id ?? null,
+              approvalId,
+              matchedRules: evalRes.matchedRules,
+            },
+          });
+          return {
+            allow: false,
+            decision: 'deny',
+            error: {
+              code: -32003,
+              message: `AgentGate approval rejected: ${consumeRes.reason}`,
+              data: {
+                decision: 'deny',
+                approvalId,
+                reason: consumeRes.reason,
+                matchedRules: evalRes.matchedRules,
+              },
+            },
+          };
+        }
+
+        logLedger(ledger, {
+          event: 'approval_consumed',
+          decision: 'allow',
+          tool: typeof toolName === 'string' ? toolName : null,
+          args,
+          reason: `Approved ticket ${approvalId} consumed`,
+          metadata: {
+            rpcId: rpcObj.id ?? null,
+            approvalId,
+            decidedBy: consumeRes.ticket.decidedBy,
+            matchedRules: evalRes.matchedRules,
+          },
+        });
+      } else {
+        let ticket;
+        try {
+          ticket = approvalQueue.create({
+            toolName,
+            args,
+            reason: evalRes.reason,
+            matchedRules: evalRes.matchedRules,
+          });
+        } catch (err) {
+          const msg = err?.message || 'Approval queue full';
+          logLedger(ledger, {
+            event: 'approval_rejected',
+            decision: 'deny',
+            tool: typeof toolName === 'string' ? toolName : null,
+            args,
+            reason: msg,
+            metadata: {
+              rpcId: rpcObj.id ?? null,
+              matchedRules: evalRes.matchedRules,
+            },
+          });
+          return {
+            allow: false,
+            decision: 'deny',
+            error: {
+              code: -32003,
+              message: `AgentGate approval unavailable: ${msg}`,
+              data: {
+                decision: 'deny',
+                matchedRules: evalRes.matchedRules,
+              },
+            },
+          };
+        }
+
+        logLedger(ledger, {
+          event: 'approval_requested',
+          decision: 'require_approval',
+          tool: typeof toolName === 'string' ? toolName : null,
+          args,
+          reason: evalRes.reason,
+          metadata: {
+            rpcId: rpcObj.id ?? null,
+            approvalId: ticket.id,
+            expiresAt: ticket.expiresAt,
+            matchedRules: evalRes.matchedRules,
+          },
+        });
+        return {
+          allow: false,
+          decision: 'require_approval',
+          approvalId: ticket.id,
+          error: {
+            code: -32005,
+            message: `Approval required (ticket ${ticket.id}): ${evalRes.reason}`,
+            data: {
+              approvalId: ticket.id,
+              expiresAt: ticket.expiresAt,
+            },
+          },
+        };
+      }
     }
 
     // 2. Reserve-before-act budget, concurrency, and loop guard
@@ -283,6 +453,7 @@ export function startStdioProxy({
   budgetGuard,
   ledger = null,
   lockfile = null,
+  approvalQueue = null,
   env = process.env,
   input = process.stdin,
   output = process.stdout,
@@ -298,6 +469,7 @@ export function startStdioProxy({
     budgetGuard: effectiveBudget,
     ledger,
     lockfile,
+    approvalQueue,
   });
 
   const { env: cleanEnv } = sanitizeEnv(env, effectivePolicy);
@@ -544,7 +716,7 @@ function readJsonBodyWithLimit(req, maxBodyBytes) {
 /**
  * Starts an HTTP MCP firewall proxy server.
  * @param {object} options
- * @returns {Promise<{ server: import('node:http').Server, port: number, url: string, interceptor: object, close: Function }>}
+ * @returns {Promise<{ server: import('node:http').Server, port: number, url: string, interceptor: object, approvalQueue: ApprovalQueue|null, close: Function }>}
  */
 export async function startHttpProxy({
   host = '127.0.0.1',
@@ -556,6 +728,8 @@ export async function startHttpProxy({
   budgetGuard,
   ledger = null,
   lockfile = null,
+  approvalQueue = null,
+  enableApprovals = false,
   fetchImpl = globalThis.fetch,
 }) {
   if (typeof upstreamUrl !== 'string' || upstreamUrl.trim().length === 0) {
@@ -568,16 +742,19 @@ export async function startHttpProxy({
 
   const effectivePolicy = policy || DEFAULT_POLICY;
   const effectiveBudget = budgetGuard || new BudgetGuard(effectivePolicy.budget);
+  const effectiveApprovalQueue = approvalQueue || (enableApprovals ? new ApprovalQueue() : null);
   const interceptor = createMcpInterceptor({
     policy: effectivePolicy,
     budgetGuard: effectiveBudget,
     ledger,
     lockfile,
+    approvalQueue: effectiveApprovalQueue,
   });
 
   const server = http.createServer(async (req, res) => {
     try {
-      const urlPath = new URL(req.url || '/', 'http://localhost').pathname;
+      const parsedReqUrl = new URL(req.url || '/', 'http://localhost');
+      const urlPath = parsedReqUrl.pathname;
 
       if (req.method === 'GET' && urlPath === '/health') {
         sendJson(res, 200, { status: 'ok' });
@@ -590,6 +767,99 @@ export async function startHttpProxy({
           return;
         }
         sendJson(res, 200, effectiveBudget.getStatus());
+        return;
+      }
+
+      if (effectiveApprovalQueue && req.method === 'GET' && urlPath === '/approvals') {
+        if (!isAuthorized(req, authToken)) {
+          sendJson(res, 401, { error: 'Unauthorized' });
+          return;
+        }
+        const statusFilter = parsedReqUrl.searchParams.get('status') || undefined;
+        const approvals = effectiveApprovalQueue.list(statusFilter ? { status: statusFilter } : {});
+        sendJson(res, 200, { approvals });
+        return;
+      }
+
+      const approvalMatch =
+        effectiveApprovalQueue && req.method === 'POST'
+          ? urlPath.match(/^\/approvals\/([^/]+)\/(approve|deny)$/)
+          : null;
+      if (approvalMatch) {
+        if (!isAuthorized(req, authToken)) {
+          sendJson(res, 401, { error: 'Unauthorized' });
+          return;
+        }
+
+        let ticketId;
+        try {
+          ticketId = decodeURIComponent(approvalMatch[1]);
+        } catch {
+          sendJson(res, 400, { error: 'Invalid approval ticket id' });
+          return;
+        }
+        const action = approvalMatch[2];
+
+        let rawBody;
+        try {
+          rawBody = await readJsonBodyWithLimit(req, maxBodyBytes);
+        } catch (err) {
+          if (err && err.statusCode === 413) {
+            sendJson(res, 413, { error: 'Payload too large' }, { connection: 'close' });
+            return;
+          }
+          sendJson(res, 400, { error: 'Invalid request body' });
+          return;
+        }
+
+        let bodyObj = {};
+        if (rawBody && rawBody.trim().length > 0) {
+          try {
+            const parsed = JSON.parse(rawBody);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              sendJson(res, 400, { error: 'Expected JSON object body' });
+              return;
+            }
+            bodyObj = parsed;
+          } catch {
+            sendJson(res, 400, { error: 'Invalid JSON body' });
+            return;
+          }
+        }
+
+        const actor = typeof bodyObj.actor === 'string' ? bodyObj.actor : 'operator';
+        const note = typeof bodyObj.note === 'string' ? bodyObj.note : '';
+
+        try {
+          const ticket =
+            action === 'approve'
+              ? effectiveApprovalQueue.approve(ticketId, { actor, note })
+              : effectiveApprovalQueue.deny(ticketId, { actor, note });
+
+          logLedger(ledger, {
+            event: action === 'approve' ? 'approval_granted' : 'approval_denied',
+            decision: ticket.status,
+            tool: ticket.toolName,
+            args: ticket.redactedArgs,
+            reason:
+              ticket.decisionNote ||
+              (action === 'approve' ? 'Approved by operator' : 'Denied by operator'),
+            metadata: {
+              approvalId: ticket.id,
+              actor: ticket.decidedBy,
+            },
+          });
+
+          sendJson(res, 200, { ticket });
+        } catch (err) {
+          if (err?.statusCode === 404) {
+            sendJson(res, 404, { error: err.message });
+          } else if (err?.statusCode === 409) {
+            sendJson(res, 409, { error: err.message });
+          } else {
+            sendJson(res, 400, { error: 'Approval decision failed' });
+          }
+        }
         return;
       }
 
@@ -713,6 +983,7 @@ export async function startHttpProxy({
     port: boundPort,
     url: `http://${displayHost}:${boundPort}`,
     interceptor,
+    approvalQueue: effectiveApprovalQueue,
     close,
   };
 }

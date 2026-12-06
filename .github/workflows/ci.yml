@@ -11,12 +11,50 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: ${{ matrix.node-version }}
       - name: Run test suite
         run: npm test
       - name: Run AgentGate self-audit
         run: npm run audit:self
+      - name: Test local composite action
+        if: matrix.node-version == 22
+        id: agentgate_action
+        uses: ./
+        with:
+          target-dir: .
+          fail-on: high
+          github-summary: 'true'
+          sarif-file: agentgate.sarif
+          html-file: agentgate-report.html
+          node-version: '22'
+      - name: Verify action outputs and generated reports
+        if: matrix.node-version == 22
+        env:
+          ACTION_SCORE: ${{ steps.agentgate_action.outputs.score }}
+          ACTION_GRADE: ${{ steps.agentgate_action.outputs.grade }}
+          ACTION_TOTAL: ${{ steps.agentgate_action.outputs.findings-total }}
+        run: |
+          set -euo pipefail
+          test -s agentgate.sarif
+          test -s agentgate-report.html
+          node -e "
+            const fs = require('node:fs');
+            const sarif = JSON.parse(fs.readFileSync('agentgate.sarif', 'utf8'));
+            if (sarif.version !== '2.1.0' || !Array.isArray(sarif.runs) || sarif.runs.length === 0) {
+              throw new Error('Invalid SARIF 2.1.0 report');
+            }
+            const html = fs.readFileSync('agentgate-report.html', 'utf8');
+            if (!html.includes('<!DOCTYPE html>') || !html.includes('AgentGate Security Audit Report')) {
+              throw new Error('Invalid HTML report');
+            }
+            if (process.env.ACTION_SCORE !== '100' || process.env.ACTION_GRADE !== 'A' || process.env.ACTION_TOTAL !== '0') {
+              throw new Error('Unexpected action outputs');
+            }
+          "
