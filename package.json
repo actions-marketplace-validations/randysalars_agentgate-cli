@@ -1,0 +1,35 @@
+{
+  "name": "agentgate-cli",
+  "version": "0.1.0",
+  "description": "Zero-dependency AI agent and MCP firewall CLI, reserve-before-act budget circuit breaker, schema lockfile guard, and zero-upload browser auditor.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "agentgate": "./bin/agentgate.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "web",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "audit:self": "node ./bin/agentgate.js audit . --fail-on high",
+    "check": "npm test && npm run audit:self"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "ai-agents",
+    "mcp",
+    "security",
+    "firewall",
+    "budget-guard",
+    "cli",
+    "audit",
+    "offline"
+  ]
+}

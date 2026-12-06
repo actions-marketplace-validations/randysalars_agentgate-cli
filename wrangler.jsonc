@@ -1,0 +1,8 @@
+{
+  "name": "agentgate-audit",
+  "compatibility_date": "2026-12-06",
+  "assets": {
+    "directory": "./web",
+    "not_found_handling": "404-page"
+  }
+}

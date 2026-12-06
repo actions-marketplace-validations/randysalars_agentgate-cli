@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>404 — Page Not Found | AgentGate Auditor</title>
+  <meta name="description" content="Requested page was not found on the AgentGate zero-upload browser workbench.">
+  <meta name="theme-color" content="#0B1117">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230B1117' stroke='%232DD4BF' stroke-width='2'/%3E%3Cpath d='M16 5L25 9.5V16.5C25 21.8 21.1 26.2 16 27.5C10.9 26.2 7 21.8 7 16.5V9.5L16 5Z' fill='%23121A23' stroke='%232DD4BF' stroke-width='1.75'/%3E%3Cpath d='M12.5 16.2L15 18.7L20 13.5' fill='none' stroke='%232DD4BF' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+            <path d="M12 2.5L20 6.5V12.5C20 17.4 16.6 21.3 12 22.5C7.4 21.3 4 17.4 4 12.5V6.5L12 2.5Z" stroke="currentColor" stroke-width="1.75"/>
+            <path d="M9 12.2L11.2 14.4L15.5 9.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <div>
+          <p class="brand-name">AgentGate</p>
+          <p class="brand-subtitle">Zero-Upload Security Workbench</p>
+        </div>
+      </div>
+
+      <nav aria-label="Header status" class="header-nav">
+        <span class="guarantee-pill">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>CSP: connect-src 'none'</span>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container main-layout">
+    <section class="notfound-card" aria-labelledby="notfound-title">
+      <p class="notfound-code">HTTP 404 · ROUTE NOT FOUND</p>
+      <h1 id="notfound-title">This workbench route does not exist.</h1>
+      <p>
+        The path you requested is not part of the AgentGate static browser auditor. Return to the main workbench
+        to audit configurations, test firewall rules, or generate swarm budget policies locally.
+      </p>
+      <div class="notfound-actions">
+        <a class="btn btn-primary btn-link" href="/">Return to AgentGate Workbench</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-col">
+        <p class="footer-title">Zero-Upload Static Site</p>
+        <p class="footer-text">All analysis runs locally in your browser with zero telemetry or outbound connections.</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
