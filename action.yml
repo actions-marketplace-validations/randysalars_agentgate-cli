@@ -1,5 +1,5 @@
 name: 'AgentGate AI & MCP Security Audit'
-description: 'Zero-dependency AI agent and MCP security auditor with secret and prompt-injection detection, SARIF 2.1.0, HTML reports, and SHA-256 tool lockfile verification.'
+description: 'Offline AI agent & MCP security auditor with secret/injection detection, SARIF 2.1.0, and SHA-256 tool lockfile checks.'
 author: 'rsalars'
 branding:
   icon: 'shield'

@@ -1,6 +1,6 @@
 {
   "name": "agentgate-cli",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Zero-dependency AI agent and MCP firewall CLI, reserve-before-act budget circuit breaker, schema lockfile guard, and zero-upload browser auditor.",
   "type": "module",
   "license": "MIT",
