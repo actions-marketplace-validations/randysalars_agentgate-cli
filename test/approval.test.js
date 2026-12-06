@@ -8,7 +8,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ApprovalQueue, computeApprovalFingerprint } from '../src/approval.js';
+import { ApprovalQueue, computeApprovalFingerprint, validateWebhookUrl } from '../src/approval.js';
 import { AuditLedger, verifyLedgerLines } from '../src/ledger.js';
 import { validatePolicy } from '../src/policy.js';
 import { startHttpProxy } from '../src/proxy.js';
@@ -113,6 +113,36 @@ test('ApprovalQueue validates webhookUrl schemes and hosts', () => {
 
   const localhostQueue = new ApprovalQueue({ webhookUrl: 'http://localhost:9999/webhook' });
   assert.equal(localhostQueue.webhookUrl, 'http://localhost:9999/webhook');
+
+  const httpsLoopbackQueue = new ApprovalQueue({ webhookUrl: 'https://127.0.0.1:9999/webhook' });
+  assert.equal(httpsLoopbackQueue.webhookUrl, 'https://127.0.0.1:9999/webhook');
+
+  const httpsLocalhostQueue = new ApprovalQueue({ webhookUrl: 'https://localhost:9999/webhook' });
+  assert.equal(httpsLocalhostQueue.webhookUrl, 'https://localhost:9999/webhook');
+
+  const relayUrl = validateWebhookUrl('https://agentgate-relay.randy-232.workers.dev/v1/approvals');
+  assert.equal(relayUrl, 'https://agentgate-relay.randy-232.workers.dev/v1/approvals');
+  assert.equal(validateWebhookUrl('https://172.32.0.1/hook'), 'https://172.32.0.1/hook');
+
+  const blockedPrivateAndMetadataUrls = [
+    'https://169.254.169.254/latest/meta-data/',
+    'https://10.0.0.1/hook',
+    'https://172.16.0.1/hook',
+    'https://192.168.1.1/hook',
+    'https://0.0.0.0/hook',
+    'https://100.64.0.1/hook',
+    'https://metadata.google.internal/hook',
+    'https://relay.internal/hook',
+    'https://printer.local/hook',
+    'https://[::]/hook',
+    'https://[fc00::1]/hook',
+    'https://[fe80::1]/hook',
+    'https://[::ffff:169.254.169.254]/hook',
+  ];
+  for (const blockedUrl of blockedPrivateAndMetadataUrls) {
+    assert.throws(() => validateWebhookUrl(blockedUrl), /Invalid webhookUrl/i, `Expected rejection for ${blockedUrl}`);
+    assert.throws(() => new ApprovalQueue({ webhookUrl: blockedUrl }), /Invalid webhookUrl/i);
+  }
 });
 
 test('ApprovalQueue dispatches redacted JSON webhook and survives network errors', async () => {
@@ -145,6 +175,7 @@ test('ApprovalQueue dispatches redacted JSON webhook and survives network errors
   assert.equal(capturedCalls[0].url, 'https://hooks.example.com/agentgate');
   assert.equal(capturedCalls[0].init.method, 'POST');
   assert.equal(capturedCalls[0].init.headers['content-type'], 'application/json');
+  assert.equal(capturedCalls[0].init.headers.authorization, undefined);
 
   const rawBody = capturedCalls[0].init.body;
   assert.equal(rawBody.includes(anthropicKey), false, 'Webhook body must not leak Anthropic key');
@@ -155,6 +186,8 @@ test('ApprovalQueue dispatches redacted JSON webhook and survives network errors
   assert.equal(parsedBody.toolName, 'prod_deploy');
   assert.equal(parsedBody.status, 'pending');
   assert.equal(parsedBody.redactedArgs.RAILWAY_TOKEN, '[REDACTED:railway_token]');
+  assert.deepEqual(parsedBody.args, parsedBody.redactedArgs);
+  assert.deepEqual(parsedBody.matchedRules, []);
 
   // Failing webhook fetch must never throw synchronously or cause unhandled rejection
   const failingQueue = new ApprovalQueue({
@@ -171,6 +204,96 @@ test('ApprovalQueue dispatches redacted JSON webhook and survives network errors
   });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(ticket2.status, 'pending');
+});
+
+test('ApprovalQueue with webhookToken sends Bearer auth and agentgate-relay compatible redacted payload', async () => {
+  const anthropicKey = makeSyntheticAnthropicKey();
+  const railwayToken = makeSyntheticRailwayToken();
+  const relayToken = ['relay', 'bearer', 'token', '998877'].join('-');
+  const capturedCalls = [];
+
+  const queue = new ApprovalQueue({
+    webhookUrl: 'https://agentgate-relay.randy-232.workers.dev/v1/approvals',
+    webhookToken: `  ${relayToken}  `,
+    fetchImpl: async (url, init) => {
+      capturedCalls.push({ url, init });
+      return { ok: true, status: 201 };
+    },
+  });
+
+  const ticket = queue.create({
+    toolName: 'prod_deploy',
+    args: {
+      service: 'api-gateway',
+      RAILWAY_TOKEN: railwayToken,
+      note: `using ${anthropicKey}`,
+    },
+    reason: `Matched approval rule for ${anthropicKey}`,
+    matchedRules: [{ id: 'RULE-DEPLOY', action: 'require_approval', detail: `token=${anthropicKey}` }],
+  });
+
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(capturedCalls.length, 1);
+  assert.equal(capturedCalls[0].url, 'https://agentgate-relay.randy-232.workers.dev/v1/approvals');
+  assert.equal(capturedCalls[0].init.method, 'POST');
+  assert.equal(capturedCalls[0].init.headers['content-type'], 'application/json');
+  assert.equal(capturedCalls[0].init.headers.authorization, `Bearer ${relayToken}`);
+
+  const rawBody = capturedCalls[0].init.body;
+  assert.equal(rawBody.includes(anthropicKey), false, 'Webhook body must redact Anthropic key');
+  assert.equal(rawBody.includes(railwayToken), false, 'Webhook body must redact RAILWAY_TOKEN');
+
+  const payload = JSON.parse(rawBody);
+  assert.equal(payload.id, ticket.id);
+  assert.equal(payload.toolName, 'prod_deploy');
+  assert.equal(payload.status, 'pending');
+  assert.equal(payload.expiresAt, ticket.expiresAt);
+  assert.equal(payload.reason.includes(anthropicKey), false);
+  assert.equal(payload.redactedArgs.service, 'api-gateway');
+  assert.equal(payload.redactedArgs.RAILWAY_TOKEN, '[REDACTED:railway_token]');
+  assert.deepEqual(payload.args, payload.redactedArgs);
+  assert.equal(Array.isArray(payload.matchedRules), true);
+  assert.equal(payload.matchedRules.length, 1);
+  assert.equal(payload.matchedRules[0].id, 'RULE-DEPLOY');
+  assert.equal(payload.matchedRules[0].detail.includes(anthropicKey), false);
+});
+
+test('CLI proxy fails closed when --approval-webhook-token-env points to an unset or empty env var', async () => {
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.MISSING_VAR;
+
+  const missingRes = await runCli(
+    [
+      'proxy',
+      '--mode',
+      'http',
+      '--upstream-url',
+      'https://mcp.example.com/rpc',
+      '--approval-webhook-token-env',
+      'MISSING_VAR',
+    ],
+    { env: cleanEnv },
+  );
+  assert.notEqual(missingRes.code, 0);
+  assert.match(missingRes.stderr, /MISSING_VAR/);
+  assert.match(missingRes.stderr, /unset or empty/i);
+
+  const emptyRes = await runCli(
+    [
+      'proxy',
+      '--mode',
+      'http',
+      '--upstream-url',
+      'https://mcp.example.com/rpc',
+      '--approval-webhook-token-env',
+      'EMPTY_RELAY_TOKEN',
+    ],
+    { env: { ...cleanEnv, EMPTY_RELAY_TOKEN: '   ' } },
+  );
+  assert.notEqual(emptyRes.code, 0);
+  assert.match(emptyRes.stderr, /EMPTY_RELAY_TOKEN/);
+  assert.match(emptyRes.stderr, /unset or empty/i);
 });
 
 test('ApprovalQueue enforces single-use anti-replay, parameter binding, TTL expiration, and denial', async () => {

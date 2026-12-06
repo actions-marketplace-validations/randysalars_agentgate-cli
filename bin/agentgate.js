@@ -58,7 +58,7 @@ Usage:
   agentgate verify-lock <lockfile> <tools.json> [--json]
   agentgate ledger verify <ledger.jsonl> [--json]
   agentgate proxy --mode stdio --upstream-cmd <cmd> [--upstream-arg <arg>...] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>]
-  agentgate proxy --mode http [--host 127.0.0.1] [--port 8787] --upstream-url <url> [--auth-token-env <VAR>] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>] [--enable-approvals] [--approval-webhook <url>]
+  agentgate proxy --mode http [--host 127.0.0.1] [--port 8787] --upstream-url <url> [--auth-token-env <VAR>] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>] [--enable-approvals] [--approval-webhook <url>] [--approval-webhook-token-env <VAR>]
   agentgate approvals <list|approve|deny> [id] --url <http://127.0.0.1:8787> [--auth-token-env <VAR>] [--note "<text>"] [--json]
   agentgate run [--policy <file>] [--ledger <file>] -- <cmd...>
   agentgate --help | --version`);
@@ -107,6 +107,7 @@ function parseArgs(argv) {
     'upstream-url',
     'auth-token-env',
     'approval-webhook',
+    'approval-webhook-token-env',
     'url',
     'note',
     'actor',
@@ -490,11 +491,25 @@ async function handleProxy(flags, multiFlags) {
     authToken = tokenVal;
   }
 
+  let webhookToken = null;
+  if (typeof flags['approval-webhook-token-env'] === 'string') {
+    const envVarName = flags['approval-webhook-token-env'];
+    const tokenVal = envVarName.trim().length > 0 ? process.env[envVarName] : '';
+    if (!tokenVal || tokenVal.trim().length === 0) {
+      throw new Error(
+        `Approval webhook token environment variable "${envVarName}" is unset or empty`,
+      );
+    }
+    webhookToken = tokenVal;
+  }
+
   const enableApprovals =
     Boolean(flags['enable-approvals']) || typeof flags['approval-webhook'] === 'string';
   const webhookUrl =
     typeof flags['approval-webhook'] === 'string' ? flags['approval-webhook'] : null;
-  const approvalQueue = enableApprovals ? new ApprovalQueue({ webhookUrl }) : null;
+  const approvalQueue = enableApprovals
+    ? new ApprovalQueue({ webhookUrl, webhookToken })
+    : null;
 
   const srv = await startHttpProxy({
     host,

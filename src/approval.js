@@ -55,7 +55,104 @@ function redactValue(value, depth = 0, seen = new WeakSet(), parentKey = '') {
   return String(value);
 }
 
-function validateWebhookUrl(webhookUrl) {
+function parseIpv6Groups(rawAddr) {
+  const addr = rawAddr.split('%')[0].toLowerCase();
+  const doubleColonParts = addr.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSide = (side) => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const groups = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!tok) return null;
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1) return null;
+        const ipv4 = tok.split('.');
+        if (ipv4.length !== 4) return null;
+        const octets = ipv4.map((n) => (/^\d{1,3}$/.test(n) ? Number(n) : -1));
+        if (octets.some((o) => o < 0 || o > 255)) return null;
+        groups.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        groups.push(Number.parseInt(tok, 16));
+      }
+    }
+    return groups;
+  };
+
+  if (doubleColonParts.length === 2) {
+    const left = parseSide(doubleColonParts[0]);
+    const right = parseSide(doubleColonParts[1]);
+    if (!left || !right) return null;
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    return [...left, ...new Array(missing).fill(0), ...right];
+  }
+
+  const groups = parseSide(addr);
+  if (!groups || groups.length !== 8) return null;
+  return groups;
+}
+
+function isBlockedHttpsHost(hostname) {
+  const normalized = hostname.toLowerCase().replace(/\.+$/, '');
+  if (!normalized) return true;
+
+  if (normalized === '127.0.0.1' || normalized === 'localhost') {
+    return false;
+  }
+
+  if (
+    normalized === 'metadata.google.internal' ||
+    normalized === 'internal' ||
+    normalized.endsWith('.internal') ||
+    normalized === 'local' ||
+    normalized.endsWith('.local')
+  ) {
+    return true;
+  }
+
+  const ipv4Match = normalized.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    const c = Number(ipv4Match[3]);
+    const d = Number(ipv4Match[4]);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return true;
+    if (a === 0) return true;
+    if (a === 10) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    return false;
+  }
+
+  if (normalized.startsWith('[') && normalized.endsWith(']')) {
+    const groups = parseIpv6Groups(normalized.slice(1, -1));
+    if (!groups) return true;
+    if (groups.every((g) => g === 0)) return true;
+    if ((groups[0] & 0xfe00) === 0xfc00) return true;
+    if ((groups[0] & 0xffc0) === 0xfe80) return true;
+    if (
+      groups[0] === 0 &&
+      groups[1] === 0 &&
+      groups[2] === 0 &&
+      groups[3] === 0 &&
+      groups[4] === 0 &&
+      groups[5] === 0xffff
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function validateWebhookUrl(webhookUrl) {
   if (webhookUrl === null || webhookUrl === undefined) return null;
   if (typeof webhookUrl !== 'string' || webhookUrl.trim().length === 0) {
     throw new Error('Invalid webhookUrl: expected non-empty URL string');
@@ -69,12 +166,18 @@ function validateWebhookUrl(webhookUrl) {
   if (parsed.username || parsed.password) {
     throw new Error('Invalid webhookUrl: embedded credentials in URL are not allowed');
   }
+  const normalizedHost = parsed.hostname.toLowerCase().replace(/\.+$/, '');
   if (parsed.protocol === 'https:') {
+    if (isBlockedHttpsHost(normalizedHost)) {
+      throw new Error(
+        `Invalid webhookUrl: host "${parsed.hostname}" is a blocked private, link-local, or internal host`,
+      );
+    }
     return parsed.toString();
   }
   if (
     parsed.protocol === 'http:' &&
-    (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+    (normalizedHost === '127.0.0.1' || normalizedHost === 'localhost')
   ) {
     return parsed.toString();
   }
@@ -117,12 +220,13 @@ export function computeApprovalFingerprint(toolName, args) {
  */
 export class ApprovalQueue {
   /**
-   * @param {{ ttlMs?: number, maxPending?: number, webhookUrl?: string|null, fetchImpl?: Function }} [options={}]
+   * @param {{ ttlMs?: number, maxPending?: number, webhookUrl?: string|null, webhookToken?: string|null, fetchImpl?: Function }} [options={}]
    */
   constructor({
     ttlMs = DEFAULT_TTL_MS,
     maxPending = DEFAULT_MAX_PENDING,
     webhookUrl = null,
+    webhookToken = null,
     fetchImpl = globalThis.fetch,
   } = {}) {
     if (typeof ttlMs !== 'number' || !Number.isFinite(ttlMs) || ttlMs <= 0) {
@@ -135,6 +239,10 @@ export class ApprovalQueue {
     this.ttlMs = ttlMs;
     this.maxPending = maxPending;
     this.webhookUrl = validateWebhookUrl(webhookUrl);
+    this.webhookToken =
+      typeof webhookToken === 'string' && webhookToken.trim().length > 0
+        ? webhookToken.trim()
+        : null;
     this.fetchImpl = typeof fetchImpl === 'function' ? fetchImpl : null;
     this.tickets = new Map();
   }
@@ -195,11 +303,18 @@ export class ApprovalQueue {
     const payload = {
       id: ticket.id,
       toolName: ticket.toolName,
+      args: ticket.redactedArgs,
       redactedArgs: ticket.redactedArgs,
+      matchedRules: ticket.matchedRules,
       reason: ticket.reason,
       expiresAt: ticket.expiresAt,
       status: ticket.status,
     };
+
+    const headers = { 'content-type': 'application/json' };
+    if (this.webhookToken) {
+      headers.authorization = `Bearer ${this.webhookToken}`;
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), WEBHOOK_TIMEOUT_MS);
@@ -211,7 +326,7 @@ export class ApprovalQueue {
       .then(() =>
         this.fetchImpl(this.webhookUrl, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers,
           body: JSON.stringify(payload),
           redirect: 'error',
           signal: controller.signal,
