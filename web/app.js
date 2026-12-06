@@ -253,7 +253,7 @@
     // Redact PEM blocks
     out = out.replace(
       /-----BEGIN [A-Z0-9 ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]+PRIVATE KEY-----/g,
-      "-----BEGIN PRIVATE KEY----- [REDACTED] -----END PRIVATE KEY-----"
+      "[REDACTED:PRIVATE_KEY]"
     );
     // Redact key-value secret assignments where value isn't an env placeholder
     out = out.replace(

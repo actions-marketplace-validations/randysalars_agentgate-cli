@@ -2,6 +2,9 @@
 
 Zero-dependency AI agent and MCP security firewall, reserve-before-act budget circuit breaker, schema lockfile guard, and zero-upload browser auditor.
 
+- **Live Zero-Upload Browser Workbench:** https://agentgate-audit.randy-232.workers.dev (`CSP: connect-src 'none'`, zero uploads)
+- **Run Immediately via GitHub:** `npx git+https://github.com/randysalars/agentgate-cli.git audit .`
+
 ## Why AgentGate Exists
 
 Production autonomous coding agents and multi-agent swarms fail in predictable ways:
@@ -170,10 +173,10 @@ npm run check
 
 ## Deploying the Zero-Upload Web Workbench
 
-The `web/` directory is configured in `wrangler.jsonc` for Cloudflare Workers Static Assets (`not_found_handling: "404-page"`). `.github/workflows/deploy-worker.yml` deploys automatically on pushes to `master` touching `web/**` or `wrangler.jsonc` when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets are set (and skips cleanly when unconfigured), or deploy manually once authenticated:
+The live workbench is deployed at https://agentgate-audit.randy-232.workers.dev from `web/` via `wrangler.jsonc` (`not_found_handling: "404-page"`). `.github/workflows/deploy-worker.yml` deploys automatically on pushes to `master` touching `web/**` or `wrangler.jsonc` once `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets are set (and skips cleanly when unconfigured), or deploy via Wrangler once authenticated:
 
 ```bash
-wrangler deploy
+npx wrangler deploy
 ```
 
 ## Launch and Monetization
