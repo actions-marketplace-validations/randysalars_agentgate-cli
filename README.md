@@ -3,6 +3,7 @@
 Zero-dependency AI agent and MCP security firewall, reserve-before-act budget circuit breaker, schema lockfile guard, and zero-upload browser auditor.
 
 - **Live Zero-Upload Browser Workbench:** https://agentgate-audit.randy-232.workers.dev (`CSP: connect-src 'none'`, zero uploads)
+- **Companion Agent-Ops Suite:** [AgentOps Kit Hub](https://agentops-kit.randy-232.workers.dev), [mcpcheck-cli](https://github.com/randysalars/mcpcheck-cli) ([Live](https://mcpcheck-audit.randy-232.workers.dev)), and [swarmtrace-cli](https://github.com/randysalars/swarmtrace-cli) ([Live](https://swarmtrace-audit.randy-232.workers.dev))
 - **Run Immediately via GitHub:** `npx git+https://github.com/randysalars/agentgate-cli.git audit .`
 
 ## Why AgentGate Exists
