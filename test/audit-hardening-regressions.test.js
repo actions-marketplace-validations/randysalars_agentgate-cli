@@ -419,3 +419,53 @@ test('Web workbench firewall verdicts and scoring weights match agentgate-cli', 
     assert.equal(webDecision, cliDecision, `CLI/Web firewall mismatch for "${cmd}": CLI=${cliDecision}, Web=${webDecision}`);
   }
 });
+
+test('CLI single-pass audit writes --out-json, --out-sarif, --out-html, and --out-markdown and refuses symlinks', async (t) => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const execFileAsync = promisify(execFile);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentgate-singlepass-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const outJson = path.join(tmpDir, 'out.json');
+  const outSarif = path.join(tmpDir, 'out.sarif');
+  const outHtml = path.join(tmpDir, 'out.html');
+  const outMd = path.join(tmpDir, 'out.md');
+
+  await execFileAsync(process.execPath, [
+    path.join(REPO_ROOT, 'bin', 'agentgate.js'),
+    'audit',
+    REPO_ROOT,
+    '--fail-on',
+    'high',
+    '--out-json',
+    outJson,
+    '--out-sarif',
+    outSarif,
+    '--out-html',
+    outHtml,
+    '--out-markdown',
+    outMd,
+  ]);
+
+  const jsonReport = JSON.parse(fs.readFileSync(outJson, 'utf8'));
+  assert.equal(jsonReport.score, 100);
+  assert.equal(JSON.parse(fs.readFileSync(outSarif, 'utf8')).version, '2.1.0');
+  assert.match(fs.readFileSync(outHtml, 'utf8'), /<!DOCTYPE html>/);
+  assert.match(fs.readFileSync(outMd, 'utf8'), /AgentGate Security Audit Report/);
+
+  // Symlink target must be refused
+  const symlinkPath = path.join(tmpDir, 'link.sarif');
+  fs.symlinkSync(outSarif, symlinkPath);
+  await assert.rejects(
+    execFileAsync(process.execPath, [
+      path.join(REPO_ROOT, 'bin', 'agentgate.js'),
+      'audit',
+      REPO_ROOT,
+      '--out-sarif',
+      symlinkPath,
+    ]),
+    /Refusing to write symlink/i,
+  );
+});

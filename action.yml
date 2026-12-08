@@ -73,38 +73,32 @@ runs:
       run: |
         set -euo pipefail
         CLI="${ACTION_PATH}/bin/agentgate.js"
+        TMP_JSON="$(mktemp)"
+        trap 'rm -f "$TMP_JSON"' EXIT
 
-        REPORT_JSON="$(node "$CLI" audit "$INPUT_TARGET_DIR" --json --fail-on none)"
-        if [ -n "${GITHUB_OUTPUT:-}" ]; then
-          printf '%s' "$REPORT_JSON" | node -e "
-            let buf = '';
-            process.stdin.on('data', (c) => { buf += c; });
-            process.stdin.on('end', () => {
-              const r = JSON.parse(buf);
-              process.stdout.write('score=' + (r.score ?? 100) + '\n');
-              process.stdout.write('grade=' + (r.grade ?? 'A') + '\n');
-              process.stdout.write('findings-total=' + (r.summary?.total ?? 0) + '\n');
-            });
-          " >> "$GITHUB_OUTPUT"
-        fi
-
+        AUDIT_ARGS=(audit "$INPUT_TARGET_DIR" --fail-on "$INPUT_FAIL_ON" --out-json "$TMP_JSON")
         if [ -n "$INPUT_SARIF_FILE" ]; then
-          mkdir -p "$(dirname "$INPUT_SARIF_FILE")"
-          node "$CLI" audit "$INPUT_TARGET_DIR" --sarif --fail-on none > "$INPUT_SARIF_FILE"
+          AUDIT_ARGS+=(--out-sarif "$INPUT_SARIF_FILE")
         fi
-
         if [ -n "$INPUT_HTML_FILE" ]; then
-          mkdir -p "$(dirname "$INPUT_HTML_FILE")"
-          node "$CLI" audit "$INPUT_TARGET_DIR" --html --fail-on none > "$INPUT_HTML_FILE"
+          AUDIT_ARGS+=(--out-html "$INPUT_HTML_FILE")
         fi
-
-        AUDIT_ARGS=(audit "$INPUT_TARGET_DIR" --fail-on "$INPUT_FAIL_ON")
         if [ "$INPUT_GITHUB_SUMMARY" = "true" ]; then
           AUDIT_ARGS+=(--github-summary)
         fi
 
         AUDIT_EXIT=0
         node "$CLI" "${AUDIT_ARGS[@]}" || AUDIT_EXIT=$?
+
+        if [ -n "${GITHUB_OUTPUT:-}" ] && [ -s "$TMP_JSON" ]; then
+          node -e "
+            const fs = require('node:fs');
+            const r = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+            process.stdout.write('score=' + (r.score ?? 100) + '\n');
+            process.stdout.write('grade=' + (r.grade ?? 'A') + '\n');
+            process.stdout.write('findings-total=' + (r.summary?.total ?? 0) + '\n');
+          " "$TMP_JSON" >> "$GITHUB_OUTPUT"
+        fi
 
         LOCK_EXIT=0
         if [ -n "$INPUT_LOCKFILE" ] || [ -n "$INPUT_TOOLS_FILE" ]; then

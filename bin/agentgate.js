@@ -49,7 +49,7 @@ function printHelp() {
   console.log(`agentgate v${version} - AI agent & MCP security firewall, auditor, and budget guard
 
 Usage:
-  agentgate audit [dir] [--json] [--sarif] [--markdown] [--html] [--github-summary] [--fail-on critical|high|medium|low|none] [--include-fixtures]
+  agentgate audit [dir] [--json] [--sarif] [--markdown] [--html] [--out-json <file>] [--out-sarif <file>] [--out-markdown <file>] [--out-html <file>] [--github-summary] [--fail-on critical|high|medium|low|none] [--include-fixtures]
   agentgate check --command "<cmd>" [--policy <file>] [--hook claude] [--json]
   agentgate check --tool <name> [--args '<json>'] [--policy <file>] [--hook claude] [--json]
   agentgate init-policy [--out agentgate.policy.json] [--force]
@@ -87,6 +87,10 @@ function parseArgs(argv) {
   ]);
   const valueFlags = new Set([
     'fail-on',
+    'out-json',
+    'out-sarif',
+    'out-markdown',
+    'out-html',
     'policy',
     'hook',
     'command',
@@ -197,6 +201,15 @@ function combineEvaluations(a, b) {
   };
 }
 
+function writeOutputFileSafe(filePath, content, label) {
+  const resolved = path.resolve(filePath);
+  if (fs.existsSync(resolved) && fs.lstatSync(resolved).isSymbolicLink()) {
+    throw new Error(`Refusing to write symlink for ${label}: ${resolved}`);
+  }
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  fs.writeFileSync(resolved, `${content}\n`, 'utf8');
+}
+
 async function handleAudit(positionals, flags) {
   const targetDir = positionals[1] || '.';
   const failOn = typeof flags['fail-on'] === 'string' ? flags['fail-on'].toLowerCase() : 'high';
@@ -208,15 +221,29 @@ async function handleAudit(positionals, flags) {
   const report = auditDirectory(targetDir, {
     includeFixtures: Boolean(flags['include-fixtures']),
   });
+  const version = getVersion();
+
+  if (typeof flags['out-json'] === 'string' && flags['out-json'].trim().length > 0) {
+    writeOutputFileSafe(flags['out-json'].trim(), formatAuditJson(report), '--out-json');
+  }
+  if (typeof flags['out-sarif'] === 'string' && flags['out-sarif'].trim().length > 0) {
+    writeOutputFileSafe(flags['out-sarif'].trim(), formatAuditSarif(report, { version }), '--out-sarif');
+  }
+  if (typeof flags['out-markdown'] === 'string' && flags['out-markdown'].trim().length > 0) {
+    writeOutputFileSafe(flags['out-markdown'].trim(), formatAuditMarkdown(report), '--out-markdown');
+  }
+  if (typeof flags['out-html'] === 'string' && flags['out-html'].trim().length > 0) {
+    writeOutputFileSafe(flags['out-html'].trim(), formatAuditHtml(report, { version }), '--out-html');
+  }
 
   if (flags.json) {
     console.log(formatAuditJson(report));
   } else if (flags.sarif) {
-    console.log(formatAuditSarif(report, { version: getVersion() }));
+    console.log(formatAuditSarif(report, { version }));
   } else if (flags.markdown) {
     console.log(formatAuditMarkdown(report));
   } else if (flags.html) {
-    console.log(formatAuditHtml(report, { version: getVersion() }));
+    console.log(formatAuditHtml(report, { version }));
   } else {
     console.log(formatAuditText(report, { color: Boolean(process.stdout.isTTY) }));
   }

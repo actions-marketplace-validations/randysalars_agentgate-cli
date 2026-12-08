@@ -1,6 +1,6 @@
 # AgentGate Launch and Monetization Playbook
 
-This document defines the open-core distribution funnel, planned B2B commercial tiers, launch copy drafts, Application Launch Standard status, and rollback procedure for `agentgate-cli` v0.2.0.
+This document defines the open-core distribution funnel, commercial tiers, launch copy drafts, Application Launch Standard status, and rollback procedure for `agentgate-cli` v0.2.3 and companion `agentgate-relay`.
 
 ## 1. Open-Core Distribution Funnel
 
