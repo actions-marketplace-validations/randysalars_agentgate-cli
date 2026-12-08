@@ -1,6 +1,6 @@
 name: 'AgentGate AI & MCP Security Audit'
 description: 'Offline AI agent & MCP security auditor with secret/injection detection, SARIF 2.1.0, and SHA-256 tool lockfile checks.'
-author: 'rsalars'
+author: 'randysalars'
 branding:
   icon: 'shield'
   color: 'green'

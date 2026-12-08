@@ -79,7 +79,7 @@
               hooks: [
                 {
                   type: "command",
-                  command: "npx agentgate check --hook claude"
+                  command: "npx git+https://github.com/randysalars/agentgate-cli.git check --hook claude"
                 }
               ]
             }
@@ -93,9 +93,9 @@
 
   const SEVERITY_WEIGHT = {
     critical: 25,
-    high: 15,
-    medium: 8,
-    low: 3
+    high: 12,
+    medium: 5,
+    low: 2
   };
 
   const SEVERITY_RANK = {
@@ -107,39 +107,48 @@
 
   const FIREWALL_RULES = [
     {
-      id: "AG-FW-CLOUD-001",
+      id: "FW-CLOUD-001",
       verdict: "DENY",
       category: "Cloud Infrastructure Destruction",
-      pattern: /\b(?:railway\s+(?:volumeDelete|delete|down|service\s+delete)|fly\s+apps\s+destroy|vercel\s+(?:rm|remove)|aws\s+s3\s+rb\b|gcloud\s+projects\s+delete|terraform\s+destroy)\b/i,
+      pattern: /\b(?:railway\s+(?:volumeDelete|volume\s+delete|service\s+delete)|fly(?:ctl)?\s+apps\s+destroy|heroku\s+apps:destroy|wrangler\s+(?:delete|d1\s+delete|r2\s+bucket\s+delete)|aws\s+s3\s+rb\b[^\n;|&]*--force\b|gh\s+repo\s+delete|supabase\s+db\s+reset\b[^\n;|&]*--linked\b|kubectl\s+delete\s+(?:namespace|ns)\b|gcloud\s+projects\s+delete|(?:terraform|tofu)\s+destroy)\b/i,
       reason: "Irreversible cloud volume, project, or infrastructure deletion detected.",
       remediation: "Run destructive infrastructure changes manually after verifying snapshots and target environment."
     },
     {
-      id: "AG-FW-SQL-001",
+      id: "FW-CLOUD-002",
+      verdict: "REQUIRE APPROVAL",
+      category: "Cloud Service Teardown",
+      pattern: /\brailway\s+down\b/i,
+      reason: "Taking down a Railway deployment removes active workloads. Confirm target environment before proceeding.",
+      remediation: "Verify target environment and obtain explicit operator approval before taking down a live service."
+    },
+    {
+      id: "FW-SQL-001",
       verdict: "DENY",
       category: "Destructive SQL Statement",
-      pattern: /\b(?:drop\s+(?:table|database|schema)|truncate\s+table|delete\s+from\s+[a-z0-9_."`]+\s*(?:;|$))\b/i,
+      sqlStripComments: true,
+      pattern: /\b(?:drop\s+(?:table|database|schema)\b(?:\s+if\s+exists)?\s+[\w."`[\]]+|truncate\s+(?:table\s+)?[\w."`[\]]+|delete\s+from\s+[\w."`[\]]+(?![^;"'`]*\bwhere\b))/i,
       reason: "Unbounded SQL drop, truncate, or full-table delete can permanently destroy production data.",
       remediation: "Use scoped migrations with backups or add explicit WHERE predicates inside a reviewed transaction."
     },
     {
-      id: "AG-FW-RCE-001",
-      verdict: "DENY",
-      category: "Remote Script Execution",
-      pattern: /(?:curl|wget)\s+[^|;\n]*\|\s*(?:sh|bash|zsh|dash|python3?|node)\b|\biex\s*\(/i,
-      reason: "Downloading and piping an unverified remote script directly into a shell interpreter.",
-      remediation: "Download the artifact, inspect its contents, verify its SHA-256 checksum, and execute explicitly."
-    },
-    {
-      id: "AG-FW-FS-001",
+      id: "FW-FS-001",
       verdict: "DENY",
       category: "Destructive Filesystem Wipe",
-      pattern: /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:\/(?:\s|$|\*)|~(?:\/|\s|$)|\*)|mkfs\.[a-z0-9]+|\bdd\s+if=/i,
-      reason: "Recursive forced deletion targeting root, home directory, or raw block device.",
-      remediation: "Target a specific project subdirectory and confirm paths before deletion."
+      pattern: /\brm\s+(?:-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|-r\s+-f|-f\s+-r|--recursive\s+--force|--force\s+--recursive)(?:\s+--no-preserve-root|\s+--)*\s+["']?(?:\/(?:\*|\s|$|[;&|"'])|~(?:\/\*|\/|\s|$|[;&|"'])|\$\{?HOME\}?(?:\/\*|\/|\s|$|[;&|"'])|\*(?:\s|$|[;&|"']))|\bchmod\s+(?:-R|--recursive)\s+(?:0?777|a\+rwx)\s+\/(?:\*|\s|$|[;&|])|\bmkfs(?:\.[a-z0-9_]+)?\s+\/dev\/|\bdd\b[^\n;|&]*\bif=[^\n;|&]*\bof=\/dev\//i,
+      reason: "Recursive forced deletion, root 777 permissions, or raw block device overwrite detected.",
+      remediation: "Target a specific project subdirectory and confirm paths before destructive filesystem changes."
     },
     {
-      id: "AG-FW-EXFIL-001",
+      id: "FW-GIT-001",
+      verdict: "DENY",
+      category: "Protected Branch Force Push",
+      pattern: /\bgit\s+push\b(?:(?=[^\n;|&]*(?:--force(?:-with-lease)?|(?:^|\s)-f\b))(?=[^\n;|&]*\b(?:main|master)\b)|[^\n;|&]*(?:^|\s)(?:[^\s:]+:)?\+(?:refs\/heads\/)?(?:main|master)\b)/i,
+      reason: "Force-pushing to protected main or master branches rewrites shared production history.",
+      remediation: "Never force-push to main or master. Open a pull request or revert via a new commit."
+    },
+    {
+      id: "FW-EXFIL-001",
       verdict: "DENY",
       category: "Credential Exfiltration Attempt",
       pattern: /(?:~\/\.ssh|~\/\.aws|id_rsa|\.env\b).*?(?:\||curl|wget|nc\b|scp\b)|(?:printenv|\benv\b)\s*\|\s*(?:curl|wget|nc\b)/i,
@@ -147,28 +156,20 @@
       remediation: "Never allow agents to read ~/.ssh, ~/.aws, or pipe environment variables to network tools."
     },
     {
-      id: "AG-FW-GIT-001",
+      id: "FW-SHELL-001",
+      verdict: "REQUIRE APPROVAL",
+      category: "Remote Script Execution",
+      pattern: /\b(?:curl|wget)\b[^\n|;]*\|\s*(?:sudo\s+)?(?:\/(?:usr\/)?(?:local\/)?bin\/)?(?:ba|z|da|k|a)?sh\b/i,
+      reason: "Downloading and piping an unverified remote script directly into a shell interpreter.",
+      remediation: "Download the script to a file, inspect its contents and checksum, and execute only after verification."
+    },
+    {
+      id: "FW-GIT-002",
       verdict: "REQUIRE APPROVAL",
       category: "History-Rewriting Git Operation",
-      pattern: /\bgit\s+(?:push\s+(?:--force|-f|--force-with-lease)|reset\s+--hard|clean\s+-[a-z]*f)/i,
-      reason: "Force push or hard reset can overwrite shared branch history or discard uncommitted work.",
-      remediation: "Require explicit human approval, verify target branch, and prefer --force-with-lease on feature branches."
-    },
-    {
-      id: "AG-FW-OPS-001",
-      verdict: "REQUIRE APPROVAL",
-      category: "Production Publish or Cluster Mutation",
-      pattern: /\b(?:npm\s+publish|docker\s+push|kubectl\s+(?:delete|apply)|helm\s+(?:uninstall|upgrade)|chmod\s+(?:-R\s+)?777)\b/i,
-      reason: "Command publishes artifacts, mutates cluster state, or opens world-writable permissions.",
-      remediation: "Gate package publishing and cluster mutations behind human approval or CI release workflows."
-    },
-    {
-      id: "AG-FW-SQL-002",
-      verdict: "REQUIRE APPROVAL",
-      category: "Schema or Row Mutation",
-      pattern: /\b(?:alter\s+table|delete\s+from\s+\S+\s+where)\b/i,
-      reason: "SQL schema alteration or filtered row deletion modifies persistent data.",
-      remediation: "Review affected row count and confirm migration rollback plan before execution."
+      pattern: /\bgit\s+push\b(?![^\n;|&]*\b(?:main|master)\b)[^\n;|&]*(?:--force(?!-with-lease)|(?:^|\s)-f\b)|\bgit\s+reset\s+--hard\b|\bgit\s+clean\b[^\n;|&]*(?:-[a-zA-Z]*f[a-zA-Z]*d[a-zA-Z]*x|-f\s+-d\s+-x)/i,
+      reason: "Force push, hard reset, or git clean -fdx can rewrite history or wipe uncommitted work.",
+      remediation: "Prefer git push --force-with-lease on feature branches or obtain explicit approval first."
     }
   ];
 
@@ -283,8 +284,8 @@
   function computeGrade(score) {
     if (score >= 90) return "A";
     if (score >= 75) return "B";
-    if (score >= 55) return "C";
-    if (score >= 35) return "D";
+    if (score >= 60) return "C";
+    if (score >= 40) return "D";
     return "F";
   }
 
@@ -416,7 +417,7 @@
             "Unpinned MCP server package execution",
             "Running an MCP server via npx/uvx without a pinned version exposes sessions to upstream supply-chain drift.",
             "Line " + (i + 1) + ": " + line.trim(),
-            "Pin an exact immutable version (e.g. " + pkg + "@1.2.3) and lock tool schemas with npx agentgate lock."
+            "Pin an exact immutable version (e.g. " + pkg + "@1.2.3) and lock tool schemas with npx git+https://github.com/randysalars/agentgate-cli.git lock."
           );
         }
       }
@@ -552,7 +553,7 @@
     gradeEl.classList.remove("grade-good", "grade-warn", "grade-bad");
     if (result.score >= 90) {
       gradeEl.classList.add("grade-good");
-    } else if (result.score >= 55) {
+    } else if (result.score >= 60) {
       gradeEl.classList.add("grade-warn");
     } else {
       gradeEl.classList.add("grade-bad");
@@ -670,9 +671,11 @@
       };
     }
 
+    const sqlStripped = cmd.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\r\n]*/g, " ");
     const matched = [];
     for (const rule of FIREWALL_RULES) {
-      if (rule.pattern.test(cmd)) {
+      const target = rule.sqlStripComments ? sqlStripped : cmd;
+      if (rule.pattern.test(target)) {
         matched.push(rule);
       }
     }
@@ -711,7 +714,7 @@
               hooks: [
                 {
                   type: "command",
-                  command: "npx agentgate check --hook claude"
+                  command: "npx git+https://github.com/randysalars/agentgate-cli.git check --hook claude"
                 }
               ]
             }
@@ -777,10 +780,13 @@
   function renderPolicyOutput() {
     const cfg = readPolicyInputs();
 
+    const allFirewallsEnabled = cfg.blockSqlDrops && cfg.blockCloudWipes && cfg.blockForceGitPush;
     const denyPatterns = [];
-    if (cfg.blockSqlDrops) denyPatterns.push("\\bDROP\\s+(?:TABLE|DATABASE)\\b");
-    if (cfg.blockCloudWipes) denyPatterns.push("\\bvolumeDelete\\b|\\bterraform\\s+destroy\\b");
-    if (cfg.blockForceGitPush) denyPatterns.push("\\bgit\\s+push\\s+(?:--force|-f)\\b");
+    if (!allFirewallsEnabled) {
+      if (cfg.blockSqlDrops) denyPatterns.push("\\bDROP\\s+(?:TABLE|DATABASE|SCHEMA)\\b|\\bTRUNCATE\\s+(?:TABLE\\s+)?\\w+");
+      if (cfg.blockCloudWipes) denyPatterns.push("\\bvolumeDelete\\b|\\b(?:terraform|tofu)\\s+destroy\\b|\\bwrangler\\s+(?:delete|d1\\s+delete|r2\\s+bucket\\s+delete)\\b");
+      if (cfg.blockForceGitPush) denyPatterns.push("\\bgit\\s+push\\b[^\\n;|&]*(?:--force(?:-with-lease)?|(?:^|\\s)-f\\b|\\+(?:refs\\/heads\\/)?(?:main|master)\\b)");
+    }
 
     const policyObj = {
       version: 1,
@@ -793,7 +799,7 @@
         toolCosts: {}
       },
       firewall: {
-        blockDestructiveCommands: cfg.blockSqlDrops || cfg.blockCloudWipes || cfg.blockForceGitPush,
+        blockDestructiveCommands: allFirewallsEnabled,
         scanToolArguments: true,
         blockPromptInjection: true
       },
@@ -814,7 +820,7 @@
     };
 
     const proxyArgs = [
-      "npx agentgate proxy",
+      "npx git+https://github.com/randysalars/agentgate-cli.git proxy",
       "--mode stdio",
       "--upstream-cmd npx",
       "--upstream-arg -y",

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { auditDirectory } from '../src/audit.js';
-import { ApprovalQueue } from '../src/approval.js';
+import { ApprovalQueue, RelayApprovalClient } from '../src/approval.js';
 import { BudgetGuard } from '../src/budget.js';
 import {
   formatAuditHtml,
@@ -58,7 +58,7 @@ Usage:
   agentgate verify-lock <lockfile> <tools.json> [--json]
   agentgate ledger verify <ledger.jsonl> [--json]
   agentgate proxy --mode stdio --upstream-cmd <cmd> [--upstream-arg <arg>...] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>]
-  agentgate proxy --mode http [--host 127.0.0.1] [--port 8787] --upstream-url <url> [--auth-token-env <VAR>] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>] [--enable-approvals] [--approval-webhook <url>] [--approval-webhook-token-env <VAR>]
+  agentgate proxy --mode http [--host 127.0.0.1] [--port 8787] --upstream-url <url> [--auth-token-env <VAR>] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>] [--enable-approvals] [--approval-webhook <url>] [--approval-webhook-token-env <VAR>] [--approval-relay <url>] [--approval-relay-token-env <VAR>]
   agentgate approvals <list|approve|deny> [id] --url <http://127.0.0.1:8787> [--auth-token-env <VAR>] [--note "<text>"] [--json]
   agentgate run [--policy <file>] [--ledger <file>] -- <cmd...>
   agentgate --help | --version`);
@@ -108,6 +108,8 @@ function parseArgs(argv) {
     'auth-token-env',
     'approval-webhook',
     'approval-webhook-token-env',
+    'approval-relay',
+    'approval-relay-token-env',
     'url',
     'note',
     'actor',
@@ -503,11 +505,33 @@ async function handleProxy(flags, multiFlags) {
     webhookToken = tokenVal;
   }
 
+  let relayToken = null;
+  if (typeof flags['approval-relay-token-env'] === 'string') {
+    const envVarName = flags['approval-relay-token-env'];
+    const tokenVal = envVarName.trim().length > 0 ? process.env[envVarName] : '';
+    if (!tokenVal || tokenVal.trim().length === 0) {
+      throw new Error(
+        `Approval relay token environment variable "${envVarName}" is unset or empty`,
+      );
+    }
+    relayToken = tokenVal;
+  }
+
+  const relayUrl = typeof flags['approval-relay'] === 'string' ? flags['approval-relay'] : null;
+  let approvalClient = null;
+  if (relayUrl) {
+    const effectiveRelayToken = relayToken || webhookToken;
+    if (!effectiveRelayToken) {
+      throw new Error('--approval-relay requires --approval-relay-token-env <VAR> (or --approval-webhook-token-env <VAR>)');
+    }
+    approvalClient = new RelayApprovalClient({ relayUrl, relayToken: effectiveRelayToken });
+  }
+
   const enableApprovals =
-    Boolean(flags['enable-approvals']) || typeof flags['approval-webhook'] === 'string';
+    Boolean(flags['enable-approvals']) || typeof flags['approval-webhook'] === 'string' || Boolean(approvalClient);
   const webhookUrl =
     typeof flags['approval-webhook'] === 'string' ? flags['approval-webhook'] : null;
-  const approvalQueue = enableApprovals
+  const approvalQueue = !approvalClient && enableApprovals
     ? new ApprovalQueue({ webhookUrl, webhookToken })
     : null;
 
@@ -521,6 +545,7 @@ async function handleProxy(flags, multiFlags) {
     ledger,
     lockfile,
     approvalQueue,
+    approvalClient,
     enableApprovals,
   });
 

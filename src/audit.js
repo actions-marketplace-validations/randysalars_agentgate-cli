@@ -240,13 +240,13 @@ function isRecognizedAgentConfig(filename, parsed) {
 function auditJsonConfig(filename, content, findings) {
   const lines = content.split(/\r?\n/);
 
-  // 1. Line-based secret detection
-  const secretLines = new Set();
+  // 1. Line-based secret detection (report every distinct secret match per line)
+  const secretKeysOnLine = new Set();
   for (let i = 0; i < lines.length; i++) {
     const lineNum = i + 1;
     const secrets = findSecrets(lines[i]);
-    if (secrets.length > 0) {
-      secretLines.add(lineNum);
+    for (const secret of secrets) {
+      secretKeysOnLine.add(`${lineNum}:${secret.id}:${secret.start}`);
       findings.push(
         createFinding({
           id: 'AG-CRED-001',
@@ -254,8 +254,8 @@ function auditJsonConfig(filename, content, findings) {
           category: 'secrets',
           file: filename,
           line: lineNum,
-          title: `Hardcoded credential detected (${secrets[0].title})`,
-          detail: `Found plaintext ${secrets[0].title} in configuration file.`,
+          title: `Hardcoded credential detected (${secret.title})`,
+          detail: `Found plaintext ${secret.title} in configuration file.`,
           snippet: lines[i],
           remediation: 'Move credentials to runtime environment variables (${ENV_VAR}) or a secret manager.',
         }),
@@ -409,8 +409,9 @@ function auditJsonConfig(filename, content, findings) {
                 ? content.slice(0, keyIdx).split('\n').length
                 : findLineNumber(content, keySearch);
             const dedupeId = `${serverName}:${bagName}:${k}:${line}`;
-            if (!secretLines.has(line) && !secretLines.has(dedupeId)) {
-              secretLines.add(dedupeId);
+            const alreadyCaughtByPattern = findSecrets(v).length > 0 || findSecrets(`"${k}": "${v}"`).length > 0;
+            if (!alreadyCaughtByPattern && !secretKeysOnLine.has(dedupeId)) {
+              secretKeysOnLine.add(dedupeId);
               findings.push(
                 createFinding({
                   id: 'AG-CRED-001',
@@ -835,7 +836,7 @@ export function auditConfigContent(filename, content) {
   const deduped = [];
   const seen = new Set();
   for (const f of findings) {
-    const key = `${f.id}|${f.file}|${f.line}|${f.snippet}`;
+    const key = `${f.id}|${f.file}|${f.line}|${f.title}|${f.snippet}`;
     if (seen.has(key)) continue;
     seen.add(key);
     deduped.push(f);
@@ -856,16 +857,7 @@ function isAuditableRepoFile(relPosix, includeFixtures) {
   const ext = path.posix.extname(base);
 
   const inFixtures = lower === 'test/fixtures' || lower.startsWith('test/fixtures/');
-  if (!inFixtures) {
-    if (
-      lower.startsWith('src/') ||
-      lower.startsWith('test/') ||
-      lower.startsWith('web/') ||
-      lower.startsWith('bin/')
-    ) {
-      return false;
-    }
-  } else if (!includeFixtures) {
+  if (inFixtures && !includeFixtures) {
     return false;
   }
 

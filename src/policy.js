@@ -14,7 +14,7 @@ const MAX_ARG_DEPTH = 12;
 const MAX_ARG_NODES = 1000;
 const MAX_ARG_STRING_LENGTH = 65536;
 
-const COMMAND_KEY_RE = /^(?:command|cmd|shell|bash|sh|sql|query|script|exec|code)$/i;
+const SHELL_CHAIN_RE = /(?:[;\r\n`|]|&&|\|\||\$\()/;
 const SENSITIVE_ENV_KEY_RE =
   /(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|(?:^|_)PASS(?:$|_)|CREDENTIAL|AUTH|PRIVATE|DATABASE_URL|DB_URL|POSTGRES|RAILWAY|STRIPE|SUPABASE|SLACK|AWS_|OPENAI_|ANTHROPIC_|GEMINI_|GITHUB_|CLOUDFLARE_)/i;
 
@@ -380,6 +380,19 @@ export function evaluateCommand(command, policy = DEFAULT_POLICY) {
   // 3. Custom allowPatterns (when non-empty, acts as command allowlist)
   const allowPatterns = effective.commands.allowPatterns || [];
   if (allowPatterns.length > 0) {
+    if (SHELL_CHAIN_RE.test(command)) {
+      const rule = {
+        id: 'CMD_SHELL_CHAIN_DENIED',
+        severity: 'high',
+        action: 'deny',
+        title: 'Command contains shell chaining or substitution operators not permitted with commands.allowPatterns',
+      };
+      return {
+        decision: 'deny',
+        reason: rule.title,
+        matchedRules: [rule],
+      };
+    }
     const matchedAllow = allowPatterns.find((pat) => {
       const re = compileSafeRegex(pat);
       return Boolean(re && re.test(command));
@@ -407,18 +420,36 @@ export function evaluateCommand(command, policy = DEFAULT_POLICY) {
 }
 
 function collectArgStrings(node, keyName, pathLabel, depth, state, out) {
-  if (depth > MAX_ARG_DEPTH || state.nodes >= MAX_ARG_NODES) return;
+  if (depth > MAX_ARG_DEPTH) {
+    state.truncated = true;
+    state.truncationReason = `Tool arguments exceeded maximum nesting depth (${MAX_ARG_DEPTH}) at "${pathLabel}"`;
+    return;
+  }
+  if (state.nodes >= MAX_ARG_NODES) {
+    state.truncated = true;
+    state.truncationReason = `Tool arguments exceeded maximum inspected node count (${MAX_ARG_NODES})`;
+    return;
+  }
   state.nodes++;
 
   if (typeof node === 'string') {
-    const bounded = node.length > MAX_ARG_STRING_LENGTH ? node.slice(0, MAX_ARG_STRING_LENGTH) : node;
-    out.push({ keyName: keyName || '', path: pathLabel, value: bounded });
+    if (node.length > MAX_ARG_STRING_LENGTH) {
+      state.truncated = true;
+      state.truncationReason = `Tool argument "${pathLabel}" exceeded maximum string length (${MAX_ARG_STRING_LENGTH} chars)`;
+      out.push({ keyName: keyName || '', path: pathLabel, value: node.slice(0, MAX_ARG_STRING_LENGTH) });
+      return;
+    }
+    out.push({ keyName: keyName || '', path: pathLabel, value: node });
     return;
   }
 
   if (Array.isArray(node)) {
     for (let i = 0; i < node.length; i++) {
-      if (state.nodes >= MAX_ARG_NODES) break;
+      if (state.nodes >= MAX_ARG_NODES) {
+        state.truncated = true;
+        state.truncationReason = `Tool arguments exceeded maximum inspected node count (${MAX_ARG_NODES})`;
+        break;
+      }
       collectArgStrings(node[i], keyName, `${pathLabel}[${i}]`, depth + 1, state, out);
     }
     return;
@@ -428,7 +459,11 @@ function collectArgStrings(node, keyName, pathLabel, depth, state, out) {
     if (state.seen.has(node)) return;
     state.seen.add(node);
     for (const [k, v] of Object.entries(node)) {
-      if (state.nodes >= MAX_ARG_NODES) break;
+      if (state.nodes >= MAX_ARG_NODES) {
+        state.truncated = true;
+        state.truncationReason = `Tool arguments exceeded maximum inspected node count (${MAX_ARG_NODES})`;
+        break;
+      }
       collectArgStrings(v, k, pathLabel ? `${pathLabel}.${k}` : k, depth + 1, state, out);
     }
   }
@@ -508,26 +543,34 @@ export function evaluateToolCall(toolName, args = {}, policy = DEFAULT_POLICY) {
     }
   }
 
-  // 4. Inspect string values inside args (bounded depth/size)
+  // 4. Inspect string values inside args (fail closed if depth/node/length limits exceeded)
   const argStrings = [];
-  collectArgStrings(args, '', 'args', 0, { nodes: 0, seen: new WeakSet() }, argStrings);
+  const collectState = { nodes: 0, seen: new WeakSet(), truncated: false, truncationReason: '' };
+  collectArgStrings(args, '', 'args', 0, collectState, argStrings);
+
+  if (collectState.truncated && (effective.firewall.scanToolArguments || effective.firewall.blockPromptInjection)) {
+    matchedRules.push({
+      id: 'POLICY-ARG-LIMIT-EXCEEDED',
+      severity: 'high',
+      action: 'deny',
+      title: collectState.truncationReason || 'Tool arguments exceeded firewall inspection bounds',
+    });
+  }
 
   for (const entry of argStrings) {
     if (effective.firewall.scanToolArguments) {
-      // Check custom denyPatterns on command-like fields
-      if (COMMAND_KEY_RE.test(entry.keyName)) {
-        for (const pat of effective.commands.denyPatterns || []) {
-          const re = compileSafeRegex(pat);
-          if (re && re.test(entry.value)) {
-            matchedRules.push({
-              id: 'POLICY-CMD-DENY',
-              severity: 'critical',
-              action: 'deny',
-              title: `Argument "${entry.path}" matched policy commands.denyPatterns (${pat})`,
-              path: entry.path,
-              pattern: pat,
-            });
-          }
+      // Check custom denyPatterns across all scanned string arguments
+      for (const pat of effective.commands.denyPatterns || []) {
+        const re = compileSafeRegex(pat);
+        if (re && re.test(entry.value)) {
+          matchedRules.push({
+            id: 'POLICY-CMD-DENY',
+            severity: 'critical',
+            action: 'deny',
+            title: `Argument "${entry.path}" matched policy commands.denyPatterns (${pat})`,
+            path: entry.path,
+            pattern: pat,
+          });
         }
       }
 

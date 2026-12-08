@@ -72,8 +72,25 @@ export class BudgetGuard {
 
     this._lastSignature = null;
     this._consecutiveCount = 0;
+    this._recentSignatures = [];
     this._reservations = new Map();
     this._seq = 1;
+  }
+
+  _hasAlternatingLoop(nextSignature) {
+    // Detect repeating 2-step cycles (A -> B -> A -> B ...) exceeding maxConsecutiveRepeats pairs
+    const cycleLen = 2;
+    const minEntries = this.maxConsecutiveRepeats * cycleLen;
+    if (this._recentSignatures.length < minEntries) return false;
+    const candidate = [...this._recentSignatures.slice(-minEntries), nextSignature];
+    const sigA = candidate[0];
+    const sigB = candidate[1];
+    if (sigA === sigB) return false;
+    for (let i = 0; i < candidate.length; i++) {
+      const expected = i % 2 === 0 ? sigA : sigB;
+      if (candidate[i] !== expected) return false;
+    }
+    return true;
   }
 
   /**
@@ -152,12 +169,25 @@ export class BudgetGuard {
       };
     }
 
+    if (this._hasAlternatingLoop(signature)) {
+      return {
+        ok: false,
+        code: 'LOOP_DETECTED',
+        reason: `Loop detected: alternating call cycle involving "${toolName}" exceeded ${this.maxConsecutiveRepeats} repetitions`,
+      };
+    }
+
     const reservationId = `res_${this._seq++}_${randomUUID().slice(0, 8)}`;
     this.activeConcurrent += 1;
     this.totalCalls += 1;
     this.reservedUsd = roundUsd(this.reservedUsd + cost);
     this._lastSignature = signature;
     this._consecutiveCount = nextConsecutive;
+    this._recentSignatures.push(signature);
+    const maxWindow = Math.max(20, this.maxConsecutiveRepeats * 4);
+    if (this._recentSignatures.length > maxWindow) {
+      this._recentSignatures.splice(0, this._recentSignatures.length - maxWindow);
+    }
 
     this._reservations.set(reservationId, {
       reservationId,
@@ -208,7 +238,25 @@ export class BudgetGuard {
     this._reservations.delete(reservationId);
 
     this.activeConcurrent = Math.max(0, this.activeConcurrent - 1);
+    this.totalCalls = Math.max(0, this.totalCalls - 1);
     this.reservedUsd = Math.max(0, roundUsd(this.reservedUsd - entry.estimatedUsd));
+
+    if (this._recentSignatures.length > 0 && this._recentSignatures[this._recentSignatures.length - 1] === entry.signature) {
+      this._recentSignatures.pop();
+      if (this._lastSignature === entry.signature) {
+        this._consecutiveCount = Math.max(0, this._consecutiveCount - 1);
+        if (this._consecutiveCount === 0) {
+          this._lastSignature = this._recentSignatures[this._recentSignatures.length - 1] ?? null;
+          if (this._lastSignature) {
+            let count = 0;
+            for (let i = this._recentSignatures.length - 1; i >= 0 && this._recentSignatures[i] === this._lastSignature; i--) {
+              count += 1;
+            }
+            this._consecutiveCount = count;
+          }
+        }
+      }
+    }
     return true;
   }
 

@@ -17,7 +17,7 @@ AgentGate acquires users through zero-friction developer tools that require no a
    - Solves local Claude Code `PreToolUse` hook gating, static repo auditing, SHA-256 MCP tool lockfiles, HTTP/stdio MCP proxying, hash-chained JSONL audit ledgers, and local CLI human-in-the-loop (HITL) approval queues.
 
 3. **GitHub Marketplace Action (`action.yml`)**
-   - Drops into any CI workflow with `uses: rsalars/agentgate-cli@v0.2.0`.
+   - Drops into any CI workflow with `uses: randysalars/agentgate-cli@v0.2.2`.
    - Generates SARIF 2.1.0 alerts for GitHub Code Scanning, self-contained HTML audit artifacts, GitHub Step Summary scorecards, and CI lockfile drift verification.
    - Surfaces team-wide governance needs when multiple repositories adopt AgentGate in CI.
 
@@ -52,7 +52,7 @@ The MIT open-source core in this repository remains free for individual develope
 > - **Live MCP Proxy with Budget Breaker and HITL Queue (`agentgate proxy`, `approvals`):** Reserves estimated spend and concurrency slots atomically before dispatching upstream calls, halts repeated call loops, and queues `require_approval` calls with cryptographic `(toolName, args)` fingerprint binding.
 > - **Zero-Upload Browser Workbench (`web/`):** Runs the auditor, firewall simulator, budget policy generator, and lockfile rug-pull diff 100% locally in your browser with `CSP: connect-src 'none'`.
 >
-> Repo: https://github.com/rsalars/agentgate-cli
+> Repo: https://github.com/randysalars/agentgate-cli
 > Feedback welcome on false positives, missing MCP client config paths, and firewall rules.
 
 ### GitHub Marketplace Listing Blurb
@@ -76,7 +76,7 @@ Status definitions: `Verified` (tested with evidence in this repo), `Configured`
 | 4 | Give every route an explicit access policy; auth protected routes; validate webhooks | `Verified` | HTTP proxy enforces Bearer token auth via `--auth-token-env`, validates HTTPS webhook URLs, and verifies single-use approval fingerprints (`test/proxy-cli.test.js`, `test/approval.test.js`). |
 | 5 | Enforce per-user ownership in databases, files, and caches | `Not Applicable` | Stateless CLI and zero-upload client-side workbench have no database or multi-tenant storage. |
 | 6 | Validate and bound every server input (uploads, query params, webhooks) | `Verified` | `parseArgs`, `loadPolicy`, `auditDirectory` (1 MiB / 2000 files, symlink refusal), and HTTP proxy JSON-RPC validator are unit tested. |
-| 7 | Verify AI-provider spending enforcement, quotas, and stop switch | `Verified` | `BudgetGuard` atomic reserve-before-act and `stop()` kill switch verified by `npm test`. |
+| 7 | Verify AI-provider spending enforcement, quotas, and stop switch | `Verified` | `BudgetGuard` atomic reserve-before-act and `tripStopSwitch()` kill switch verified by `npm test`. |
 | 8 | Return safe production errors without stack traces, SQL, credentials, or paths | `Verified` | HTTP proxy error handling returns sanitized JSON without stack traces (`test/proxy-cli.test.js`); `web/404.html` renders static error view. |
 | 9 | Configure redacted error tracking, release labels, and tested alert delivery | `Pending Deployment` | Webhook alert delivery is unit tested locally; Cloudflare Workers observability requires live deployment with Cloudflare secrets. |
 | 10 | Back up data with retention, protected access, and tested restore | `Not Applicable` | No hosted database or persistent server data exists in v0.2.0. |

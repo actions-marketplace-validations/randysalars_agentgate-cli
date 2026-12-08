@@ -134,9 +134,28 @@ function isBlockedHttpsHost(hostname) {
   if (normalized.startsWith('[') && normalized.endsWith(']')) {
     const groups = parseIpv6Groups(normalized.slice(1, -1));
     if (!groups) return true;
+    // :: unspecified
     if (groups.every((g) => g === 0)) return true;
+    // ::1 loopback
+    if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true;
+    // fc00::/7 ULA
     if ((groups[0] & 0xfe00) === 0xfc00) return true;
+    // fe80::/10 link-local
     if ((groups[0] & 0xffc0) === 0xfe80) return true;
+    // ff00::/8 multicast
+    if ((groups[0] & 0xff00) === 0xff00) return true;
+    // 64:ff9b::/96 NAT64 well-known prefix
+    if (
+      groups[0] === 0x0064 &&
+      groups[1] === 0xff9b &&
+      groups[2] === 0 &&
+      groups[3] === 0 &&
+      groups[4] === 0 &&
+      groups[5] === 0
+    ) {
+      return true;
+    }
+    // ::ffff:0:0/96 IPv4-mapped IPv6
     if (
       groups[0] === 0 &&
       groups[1] === 0 &&
@@ -515,5 +534,154 @@ export class ApprovalQueue {
       ok: true,
       ticket: cloneTicket(ticket),
     };
+  }
+}
+
+/**
+ * Synchronous-protocol HTTP client for a remote agentgate-relay service.
+ * Sends redacted args + canonical raw-args SHA-256 fingerprint so secrets never leave
+ * the local proxy boundary while preserving exact single-use parameter binding.
+ */
+export class RelayApprovalClient {
+  /**
+   * @param {{ relayUrl: string, relayToken: string, timeoutMs?: number, fetchImpl?: Function }} options
+   */
+  constructor({ relayUrl, relayToken, timeoutMs = 5_000, fetchImpl = globalThis.fetch } = {}) {
+    const validated = validateWebhookUrl(relayUrl);
+    if (!validated) {
+      throw new Error('Invalid relayUrl: expected non-empty URL string');
+    }
+    if (typeof relayToken !== 'string' || relayToken.trim().length === 0) {
+      throw new Error('Invalid relayToken: expected non-empty Bearer token');
+    }
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('RelayApprovalClient requires a fetch implementation');
+    }
+    const parsed = new URL(validated);
+    parsed.pathname = parsed.pathname.replace(/\/v1\/approvals\/?$/, '').replace(/\/+$/, '') || '/';
+    parsed.search = '';
+    parsed.hash = '';
+
+    this.baseUrl = parsed.toString().replace(/\/+$/, '');
+    this.relayToken = relayToken.trim();
+    this.timeoutMs = Math.max(500, Number(timeoutMs) || 5_000);
+    this.fetchImpl = fetchImpl;
+  }
+
+  async _request(method, routePath, bodyObj = undefined) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+
+    try {
+      const headers = {
+        accept: 'application/json',
+        authorization: `Bearer ${this.relayToken}`,
+      };
+      const init = {
+        method,
+        headers,
+        redirect: 'error',
+        signal: controller.signal,
+      };
+      if (bodyObj !== undefined) {
+        headers['content-type'] = 'application/json';
+        init.body = JSON.stringify(bodyObj);
+      }
+
+      const res = await this.fetchImpl(`${this.baseUrl}${routePath}`, init);
+      const data = await res.json().catch(() => null);
+      return { ok: res.ok, status: res.status, data };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async create({ toolName, args = {}, reason = '', matchedRules = [] } = {}) {
+    const normalizedTool = typeof toolName === 'string' ? toolName.trim() : String(toolName ?? '');
+    const fingerprint = computeApprovalFingerprint(normalizedTool, args ?? {});
+    const redactedArgs = redactValue(args ?? {});
+    const safeReason = redactSecrets(String(reason ?? ''));
+    const safeRules = Array.isArray(matchedRules)
+      ? matchedRules.map((rule) =>
+          rule && typeof rule === 'object' ? redactValue(rule) : redactSecrets(String(rule)),
+        )
+      : [];
+
+    const res = await this._request('POST', '/v1/approvals', {
+      toolName: normalizedTool,
+      args: redactedArgs,
+      fingerprint,
+      reason: safeReason,
+      matchedRules: safeRules,
+    });
+    if (!res.ok || !res.data?.ticket) {
+      throw createQueueError(
+        res.data?.error || `Relay ticket creation failed (HTTP ${res.status})`,
+        res.status || 502,
+        'RELAY_ERROR',
+      );
+    }
+    return res.data.ticket;
+  }
+
+  async consume(id, { toolName, args = {} } = {}) {
+    if (typeof id !== 'string' || id.trim().length === 0) {
+      return { ok: false, reason: 'Missing approval ticket id' };
+    }
+    const normalizedTool = typeof toolName === 'string' ? toolName.trim() : String(toolName ?? '');
+    const fingerprint = computeApprovalFingerprint(normalizedTool, args ?? {});
+
+    try {
+      const res = await this._request('POST', `/v1/approvals/${encodeURIComponent(id.trim())}/consume`, {
+        toolName: normalizedTool,
+        fingerprint,
+      });
+      if (!res.ok || !res.data?.ok) {
+        return {
+          ok: false,
+          reason: res.data?.error || `Relay consume rejected (HTTP ${res.status})`,
+        };
+      }
+      return { ok: true, ticket: res.data.ticket };
+    } catch (err) {
+      return {
+        ok: false,
+        reason: err?.name === 'AbortError' ? 'Approval relay timed out' : 'Approval relay unreachable',
+      };
+    }
+  }
+
+  async list({ status } = {}) {
+    const qs = typeof status === 'string' && status.length > 0 ? `?status=${encodeURIComponent(status)}` : '';
+    const res = await this._request('GET', `/v1/approvals${qs}`);
+    if (!res.ok) {
+      throw createQueueError(res.data?.error || `Relay list failed (HTTP ${res.status})`, res.status || 502, 'RELAY_ERROR');
+    }
+    return Array.isArray(res.data?.approvals) ? res.data.approvals : [];
+  }
+
+  async approve(id, { actor = 'operator', note = '' } = {}) {
+    const res = await this._request('POST', `/v1/approvals/${encodeURIComponent(id)}/approve`, {
+      actor: redactSecrets(String(actor || 'operator')),
+      note: redactSecrets(String(note || '')),
+    });
+    if (!res.ok || !res.data?.ticket) {
+      throw createQueueError(res.data?.error || `Relay approve failed (HTTP ${res.status})`, res.status || 502, 'RELAY_ERROR');
+    }
+    return res.data.ticket;
+  }
+
+  async deny(id, { actor = 'operator', note = '' } = {}) {
+    const res = await this._request('POST', `/v1/approvals/${encodeURIComponent(id)}/deny`, {
+      actor: redactSecrets(String(actor || 'operator')),
+      note: redactSecrets(String(note || '')),
+    });
+    if (!res.ok || !res.data?.ticket) {
+      throw createQueueError(res.data?.error || `Relay deny failed (HTTP ${res.status})`, res.status || 502, 'RELAY_ERROR');
+    }
+    return res.data.ticket;
   }
 }

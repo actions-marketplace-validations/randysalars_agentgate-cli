@@ -187,7 +187,7 @@ export const COMMAND_FIREWALL_RULES = [
     title: 'Catastrophic recursive forced deletion (rm -rf on root, home, or wildcard)',
     action: 'deny',
     pattern:
-      /\brm\s+(?:-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|-r\s+-f|-f\s+-r|--recursive\s+--force|--force\s+--recursive)(?:\s+--no-preserve-root|\s+--)*\s+(?:\/(?:\*|\s|$|[;&|])|~(?:\/\*|\/|\s|$|[;&|])|\$\{?HOME\}?(?:\/\*|\/|\s|$|[;&|])|\*(?:\s|$|[;&|]))/i,
+      /\brm\s+(?:-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|-r\s+-f|-f\s+-r|--recursive\s+--force|--force\s+--recursive)(?:\s+--no-preserve-root|\s+--)*\s+["']?(?:\/(?:\*|\s|$|[;&|"'])|~(?:\/\*|\/|\s|$|[;&|"'])|\$\{?HOME\}?(?:\/\*|\/|\s|$|[;&|"'])|\*(?:\s|$|[;&|"']))/i,
     remediation: 'Never pass `/`, `~`, `$HOME`, or `*` to `rm -rf`. Target an explicit, narrow subdirectory path.',
   },
   {
@@ -235,7 +235,7 @@ export const COMMAND_FIREWALL_RULES = [
     title: 'Force push targeting protected branch (main/master)',
     action: 'deny',
     pattern:
-      /\bgit\s+push\b(?=[^\n;|&]*(?:--force(?!-with-lease)|(?:^|\s)-f\b))(?=[^\n;|&]*\b(?:main|master)\b)/i,
+      /\bgit\s+push\b(?:(?=[^\n;|&]*(?:--force(?:-with-lease)?|(?:^|\s)-f\b))(?=[^\n;|&]*\b(?:main|master)\b)|[^\n;|&]*(?:^|\s)(?:[^\s:]+:)?\+(?:refs\/heads\/)?(?:main|master)\b)/i,
     remediation: 'Never force-push to `main` or `master`. Open a pull request or revert via a new commit.',
   },
   {
@@ -527,6 +527,12 @@ function formatVisibleMatch(text) {
   });
 }
 
+function stripSqlComments(text) {
+  return String(text)
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/--[^\r\n]*/g, ' ');
+}
+
 /**
  * Scans a shell/SQL/git/cloud command against COMMAND_FIREWALL_RULES.
  * @param {string} command
@@ -535,9 +541,11 @@ function formatVisibleMatch(text) {
 export function scanCommand(command) {
   if (typeof command !== 'string' || command.trim().length === 0) return [];
   const findings = [];
+  const sqlStripped = stripSqlComments(command);
 
   for (const rule of COMMAND_FIREWALL_RULES) {
-    const m = rule.pattern.exec(command);
+    const target = rule.category === 'database' ? sqlStripped : command;
+    const m = rule.pattern.exec(target);
     if (!m) continue;
     findings.push({
       id: rule.id,

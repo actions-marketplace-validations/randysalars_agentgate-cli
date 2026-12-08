@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run AgentGate audit
         id: agentgate
-        uses: rsalars/agentgate-cli@v0.2.0
+        uses: randysalars/agentgate-cli@v0.2.2
         with:
           target-dir: .
           fail-on: high
@@ -87,18 +87,17 @@ Outputs exposed by the action: `score` (`0-100`), `grade` (`A-F`), and `findings
 
 ## Human-in-the-Loop (HITL) Approval Queue Quickstart
 
-When running the HTTP MCP proxy with `--enable-approvals` (or `--approval-webhook <url>`), tool calls matching `require_approval` return a redacted approval ticket ID (`JSON-RPC` error `-32005`) with a cryptographic SHA-256 `(toolName, args)` fingerprint. For Slack-based operator reviews, pair the proxy with the companion Cloudflare Workers Slack approval relay ([agentgate-relay](https://github.com/randysalars/agentgate-relay), live simulator at https://agentgate-relay.randy-232.workers.dev) using `--approval-webhook-token-env RELAY_API_TOKEN`. Operators inspect and resolve pending tickets from the CLI:
+When running the HTTP MCP proxy with `--enable-approvals` (local queue) or `--approval-relay <url>` (synchronized Slack HITL relay), tool calls matching `require_approval` return a redacted approval ticket ID (`JSON-RPC` error `-32005`) with a cryptographic SHA-256 `(toolName, args)` fingerprint. For Slack-based operator reviews, pair the proxy with the companion Cloudflare Workers Slack approval relay ([agentgate-relay](https://github.com/randysalars/agentgate-relay), live simulator at https://agentgate-relay.randy-232.workers.dev) using `--approval-relay <your-worker-url>` and `--approval-relay-token-env RELAY_API_TOKEN`. Operators inspect and resolve pending tickets from the CLI:
 
 ```bash
-# 1. Start the HTTP MCP proxy with HITL approvals enabled (optionally forwarding to agentgate-relay)
+# 1. Start the HTTP MCP proxy with synchronized HITL relay approvals
 export AGENTGATE_PROXY_TOKEN="replace-with-runtime-token"
 export RELAY_API_TOKEN="replace-with-relay-bearer-secret"
 node ./bin/agentgate.js proxy --mode http --host 127.0.0.1 --port 8787 \
   --upstream-url https://mcp.example.internal/rpc \
   --auth-token-env AGENTGATE_PROXY_TOKEN \
-  --enable-approvals \
-  --approval-webhook https://agentgate-relay.randy-232.workers.dev/v1/approvals \
-  --approval-webhook-token-env RELAY_API_TOKEN
+  --approval-relay https://your-agentgate-relay.workers.dev \
+  --approval-relay-token-env RELAY_API_TOKEN
 
 # 2. List pending approval tickets
 node ./bin/agentgate.js approvals list --url http://127.0.0.1:8787 \
@@ -123,7 +122,7 @@ agentgate lock <tools.json> [--out agentgate.lock.json] [--server <name>]
 agentgate verify-lock <lockfile> <tools.json> [--json]
 agentgate ledger verify <ledger.jsonl> [--json]
 agentgate proxy --mode stdio --upstream-cmd <cmd> [--upstream-arg <arg>...] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>]
-agentgate proxy --mode http [--host 127.0.0.1] [--port 8787] --upstream-url <url> [--auth-token-env <VAR>] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>] [--enable-approvals] [--approval-webhook <url>] [--approval-webhook-token-env <VAR>]
+agentgate proxy --mode http [--host 127.0.0.1] [--port 8787] --upstream-url <url> [--auth-token-env <VAR>] [--policy <file>] [--lock <file>] [--max-usd <n>] [--max-calls <n>] [--ledger <file>] [--enable-approvals] [--approval-webhook <url>] [--approval-webhook-token-env <VAR>] [--approval-relay <url>] [--approval-relay-token-env <VAR>]
 agentgate approvals <list|approve|deny> [id] --url <http://127.0.0.1:8787> [--auth-token-env <VAR>] [--note "<text>"] [--json]
 agentgate run [--policy <file>] [--ledger <file>] -- <cmd...>
 agentgate --help | --version

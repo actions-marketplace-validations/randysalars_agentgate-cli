@@ -96,26 +96,17 @@ export class AuditLedger {
     if (this.filePath && fs.existsSync(this.filePath)) {
       const content = fs.readFileSync(this.filePath, 'utf8');
       const lines = content.split(/\r?\n/).filter((line) => line.trim().length > 0);
-      let lastValid = null;
-      for (const line of lines) {
-        try {
-          const parsed = JSON.parse(line);
-          if (
-            parsed &&
-            typeof parsed === 'object' &&
-            !Array.isArray(parsed) &&
-            Number.isInteger(parsed.seq) &&
-            typeof parsed.entryHash === 'string' &&
-            parsed.entryHash.length > 0
-          ) {
-            this.entries.push(parsed);
-            lastValid = parsed;
-          }
-        } catch {
-          // Skip malformed trailing/corrupt lines when determining resume anchor; verifyLedgerFile catches them.
+      if (lines.length > 0) {
+        const verification = verifyLedgerLines(lines);
+        if (!verification.ok) {
+          throw new Error(
+            `Refusing to append to tampered or corrupt ledger (${this.filePath}): ${verification.errors[0]}`,
+          );
         }
-      }
-      if (lastValid) {
+        for (const line of lines) {
+          this.entries.push(JSON.parse(line));
+        }
+        const lastValid = this.entries[this.entries.length - 1];
         this.seq = lastValid.seq + 1;
         this.prevHash = lastValid.entryHash;
       }
