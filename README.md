@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run AgentGate audit
         id: agentgate
-        uses: randysalars/agentgate-cli@v0.2.2
+        uses: randysalars/agentgate-cli@v0.2.3
         with:
           target-dir: .
           fail-on: high

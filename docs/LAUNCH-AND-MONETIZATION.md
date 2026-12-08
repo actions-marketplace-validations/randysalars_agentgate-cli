@@ -17,7 +17,7 @@ AgentGate acquires users through zero-friction developer tools that require no a
    - Solves local Claude Code `PreToolUse` hook gating, static repo auditing, SHA-256 MCP tool lockfiles, HTTP/stdio MCP proxying, hash-chained JSONL audit ledgers, and local CLI human-in-the-loop (HITL) approval queues.
 
 3. **GitHub Marketplace Action (`action.yml`)**
-   - Drops into any CI workflow with `uses: randysalars/agentgate-cli@v0.2.2`.
+   - Drops into any CI workflow with `uses: randysalars/agentgate-cli@v0.2.3`.
    - Generates SARIF 2.1.0 alerts for GitHub Code Scanning, self-contained HTML audit artifacts, GitHub Step Summary scorecards, and CI lockfile drift verification.
    - Surfaces team-wide governance needs when multiple repositories adopt AgentGate in CI.
 

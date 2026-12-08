@@ -207,7 +207,7 @@ export function formatAuditSarif(report, options = {}) {
         tool: {
           driver: {
             name: options.toolName || 'AgentGate',
-            version: options.version || '0.2.2',
+            version: options.version || '0.2.3',
             informationUri: options.informationUri || 'https://github.com/randysalars/agentgate-cli',
             rules,
           },
@@ -339,7 +339,7 @@ export function formatAuditHtml(report, options = {}) {
   const targetDir = escapeHtml(redactSecrets(String(report?.targetDir || '.')));
   const scannedFiles = Number(report?.scannedFiles ?? 0);
   const skippedFiles = Number(report?.skippedFiles ?? 0);
-  const version = escapeHtml(options?.version || '0.2.2');
+  const version = escapeHtml(options?.version || '0.2.3');
   const gradeTone = gradeBadgeTone(grade);
 
   const findingCardsHtml =
