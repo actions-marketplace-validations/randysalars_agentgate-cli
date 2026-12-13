@@ -26,7 +26,7 @@ test('web/index.html and web/404.html have zero external asset tags and zero inl
 
     // No external http(s) <script> or <link> asset tags
     const externalScriptTag = /<script\b[^>]*\bsrc\s*=\s*["']https?:\/\//i;
-    const externalLinkTag = /<link\b[^>]*\bhref\s*=\s*["']https?:\/\//i;
+    const externalLinkTag = /<link\b(?![^>]*\brel\s*=\s*["']canonical["'])[^>]*\bhref\s*=\s*["']https?:\/\//i;
     assert.equal(externalScriptTag.test(html), false, `${htmlFile} must not load external scripts`);
     assert.equal(externalLinkTag.test(html), false, `${htmlFile} must not load external stylesheets/assets`);
 
