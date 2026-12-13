@@ -313,12 +313,59 @@ function compileSafeRegex(pattern) {
   }
 }
 
-function matchesGlobPattern(value, pattern) {
-  if (typeof pattern !== 'string' || pattern.length === 0) return false;
-  if (pattern === '*') return true;
-  if (!pattern.includes('*')) return value === pattern;
+function compileGlobMatcher(pattern) {
+  if (typeof pattern !== 'string' || pattern.length === 0) return null;
+  if (pattern === '*') return () => true;
+  if (!pattern.includes('*')) return (value) => value === pattern;
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-  return new RegExp(`^${escaped}$`).test(value);
+  const re = new RegExp(`^${escaped}$`);
+  return (value) => re.test(value);
+}
+
+function compilePatternList(patterns) {
+  const list = [];
+  for (const pat of patterns || []) {
+    list.push({ pattern: pat, re: compileSafeRegex(pat) });
+  }
+  return list;
+}
+
+function compileGlobList(patterns) {
+  const list = [];
+  for (const pat of patterns || []) {
+    list.push({ pattern: pat, test: compileGlobMatcher(pat) });
+  }
+  return list;
+}
+
+function buildCompiledPolicy(policy) {
+  const effective = normalizeRuntimePolicy(policy);
+  return {
+    effective,
+    commandDenyMatchers: compilePatternList(effective.commands.denyPatterns),
+    commandAllowMatchers: compilePatternList(effective.commands.allowPatterns),
+    toolDenyMatchers: compileGlobList(effective.tools.deny),
+    toolAllowMatchers: compileGlobList(effective.tools.allow),
+    toolApprovalMatchers: compileGlobList(effective.tools.requireApproval),
+    envAllowSet: new Set(effective.env.allowlist || []),
+    envDenySubstrings: (effective.env.denyPatterns || []).map((s) => s.toUpperCase()),
+    envStripSensitive: effective.env.stripSensitive !== false,
+  };
+}
+
+const DEFAULT_COMPILED_POLICY = buildCompiledPolicy(DEFAULT_POLICY);
+const COMPILED_POLICY_CACHE = new WeakMap();
+
+function getCompiledPolicy(policy) {
+  if (!policy || typeof policy !== 'object' || policy === DEFAULT_POLICY) {
+    return DEFAULT_COMPILED_POLICY;
+  }
+  let cached = COMPILED_POLICY_CACHE.get(policy);
+  if (!cached) {
+    cached = buildCompiledPolicy(policy);
+    COMPILED_POLICY_CACHE.set(policy, cached);
+  }
+  return cached;
 }
 
 /**
@@ -329,7 +376,8 @@ function matchesGlobPattern(value, pattern) {
  * @returns {{ decision: 'allow'|'deny'|'require_approval', reason: string, matchedRules: Array<object> }}
  */
 export function evaluateCommand(command, policy = DEFAULT_POLICY) {
-  const effective = normalizeRuntimePolicy(policy);
+  const compiled = getCompiledPolicy(policy);
+  const effective = compiled.effective;
   if (typeof command !== 'string' || command.trim().length === 0) {
     return {
       decision: 'deny',
@@ -341,15 +389,14 @@ export function evaluateCommand(command, policy = DEFAULT_POLICY) {
   const matchedRules = [];
 
   // 1. Custom denyPatterns always win first
-  for (const pat of effective.commands.denyPatterns || []) {
-    const re = compileSafeRegex(pat);
-    if (re && re.test(command)) {
+  for (const matcher of compiled.commandDenyMatchers) {
+    if (matcher.re && matcher.re.test(command)) {
       matchedRules.push({
         id: 'POLICY-CMD-DENY',
         severity: 'critical',
         action: 'deny',
-        title: `Matched policy commands.denyPatterns (${pat})`,
-        pattern: pat,
+        title: `Matched policy commands.denyPatterns (${matcher.pattern})`,
+        pattern: matcher.pattern,
       });
     }
   }
@@ -378,8 +425,7 @@ export function evaluateCommand(command, policy = DEFAULT_POLICY) {
   }
 
   // 3. Custom allowPatterns (when non-empty, acts as command allowlist)
-  const allowPatterns = effective.commands.allowPatterns || [];
-  if (allowPatterns.length > 0) {
+  if (compiled.commandAllowMatchers.length > 0) {
     if (SHELL_CHAIN_RE.test(command)) {
       const rule = {
         id: 'CMD_SHELL_CHAIN_DENIED',
@@ -393,10 +439,9 @@ export function evaluateCommand(command, policy = DEFAULT_POLICY) {
         matchedRules: [rule],
       };
     }
-    const matchedAllow = allowPatterns.find((pat) => {
-      const re = compileSafeRegex(pat);
-      return Boolean(re && re.test(command));
-    });
+    const matchedAllow = compiled.commandAllowMatchers.find((matcher) =>
+      Boolean(matcher.re && matcher.re.test(command)),
+    );
     if (!matchedAllow) {
       const rule = {
         id: 'CMD_NOT_ALLOWLISTED',
@@ -478,7 +523,8 @@ function collectArgStrings(node, keyName, pathLabel, depth, state, out) {
  * @returns {{ decision: 'allow'|'deny'|'require_approval', reason: string, matchedRules: Array<object> }}
  */
 export function evaluateToolCall(toolName, args = {}, policy = DEFAULT_POLICY) {
-  const effective = normalizeRuntimePolicy(policy);
+  const compiled = getCompiledPolicy(policy);
+  const effective = compiled.effective;
 
   if (typeof toolName !== 'string' || toolName.trim().length === 0) {
     return {
@@ -492,14 +538,14 @@ export function evaluateToolCall(toolName, args = {}, policy = DEFAULT_POLICY) {
   const matchedRules = [];
 
   // 1. Explicit tool deny list (glob/exact)
-  for (const pat of effective.tools.deny || []) {
-    if (matchesGlobPattern(name, pat)) {
+  for (const matcher of compiled.toolDenyMatchers) {
+    if (matcher.test && matcher.test(name)) {
       matchedRules.push({
         id: 'POLICY-TOOL-DENY',
         severity: 'critical',
         action: 'deny',
-        title: `Tool "${name}" matches deny rule "${pat}"`,
-        pattern: pat,
+        title: `Tool "${name}" matches deny rule "${matcher.pattern}"`,
+        pattern: matcher.pattern,
       });
     }
   }
@@ -512,9 +558,8 @@ export function evaluateToolCall(toolName, args = {}, policy = DEFAULT_POLICY) {
   }
 
   // 2. Non-empty tool allowlist
-  const allowList = effective.tools.allow || [];
-  if (allowList.length > 0) {
-    const isAllowed = allowList.some((pat) => matchesGlobPattern(name, pat));
+  if (compiled.toolAllowMatchers.length > 0) {
+    const isAllowed = compiled.toolAllowMatchers.some((matcher) => Boolean(matcher.test && matcher.test(name)));
     if (!isAllowed) {
       const rule = {
         id: 'TOOL_NOT_ALLOWLISTED',
@@ -531,14 +576,14 @@ export function evaluateToolCall(toolName, args = {}, policy = DEFAULT_POLICY) {
   }
 
   // 3. Tool requireApproval list (collect, but do not return before inspecting args for deny)
-  for (const pat of effective.tools.requireApproval || []) {
-    if (matchesGlobPattern(name, pat)) {
+  for (const matcher of compiled.toolApprovalMatchers) {
+    if (matcher.test && matcher.test(name)) {
       matchedRules.push({
         id: 'POLICY-TOOL-APPROVAL',
         severity: 'medium',
         action: 'require_approval',
-        title: `Tool "${name}" requires approval per rule "${pat}"`,
-        pattern: pat,
+        title: `Tool "${name}" requires approval per rule "${matcher.pattern}"`,
+        pattern: matcher.pattern,
       });
     }
   }
@@ -560,16 +605,15 @@ export function evaluateToolCall(toolName, args = {}, policy = DEFAULT_POLICY) {
   for (const entry of argStrings) {
     if (effective.firewall.scanToolArguments) {
       // Check custom denyPatterns across all scanned string arguments
-      for (const pat of effective.commands.denyPatterns || []) {
-        const re = compileSafeRegex(pat);
-        if (re && re.test(entry.value)) {
+      for (const matcher of compiled.commandDenyMatchers) {
+        if (matcher.re && matcher.re.test(entry.value)) {
           matchedRules.push({
             id: 'POLICY-CMD-DENY',
             severity: 'critical',
             action: 'deny',
-            title: `Argument "${entry.path}" matched policy commands.denyPatterns (${pat})`,
+            title: `Argument "${entry.path}" matched policy commands.denyPatterns (${matcher.pattern})`,
             path: entry.path,
-            pattern: pat,
+            pattern: matcher.pattern,
           });
         }
       }
@@ -633,10 +677,11 @@ export function evaluateToolCall(toolName, args = {}, policy = DEFAULT_POLICY) {
  * @returns {{ env: Record<string, string>, strippedKeys: string[] }}
  */
 export function sanitizeEnv(envObj, policy = DEFAULT_POLICY) {
-  const effective = normalizeRuntimePolicy(policy);
-  const allowSet = new Set(effective.env.allowlist || []);
-  const denySubstrings = (effective.env.denyPatterns || []).map((s) => s.toUpperCase());
-  const stripSensitive = effective.env.stripSensitive !== false;
+  const {
+    envAllowSet: allowSet,
+    envDenySubstrings: denySubstrings,
+    envStripSensitive: stripSensitive,
+  } = getCompiledPolicy(policy);
 
   const env = {};
   const strippedKeys = [];
