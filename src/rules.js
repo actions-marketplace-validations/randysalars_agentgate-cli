@@ -348,6 +348,14 @@ export const SECRET_PATTERNS = [
   },
 ];
 
+const COMPILED_SECRET_PATTERNS = SECRET_PATTERNS.map((def) => ({
+  ...def,
+  globalPattern: new RegExp(
+    def.pattern.source,
+    def.pattern.flags.includes('g') ? def.pattern.flags : `${def.pattern.flags}g`,
+  ),
+}));
+
 /**
  * Estimates whether a token looks like a genuine high-entropy secret rather than prose/identifier.
  * @param {string} token
@@ -374,9 +382,9 @@ export function findSecrets(text) {
   if (typeof text !== 'string' || text.length === 0) return [];
   const matches = [];
 
-  for (const def of SECRET_PATTERNS) {
-    const flags = def.pattern.flags.includes('g') ? def.pattern.flags : `${def.pattern.flags}g`;
-    const re = new RegExp(def.pattern.source, flags);
+  for (const def of COMPILED_SECRET_PATTERNS) {
+    const re = def.globalPattern;
+    re.lastIndex = 0;
     let m;
     while ((m = re.exec(text)) !== null) {
       const groupIdx = def.groupIndex || 0;

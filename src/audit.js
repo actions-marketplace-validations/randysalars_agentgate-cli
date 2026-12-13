@@ -406,7 +406,7 @@ function auditJsonConfig(filename, content, findings) {
               serverStartIdx >= 0 ? content.indexOf(keySearch, serverStartIdx) : content.indexOf(keySearch);
             const line =
               keyIdx >= 0
-                ? content.slice(0, keyIdx).split('\n').length
+                ? lineNumberAtOffset(content, keyIdx)
                 : findLineNumber(content, keySearch);
             const dedupeId = `${serverName}:${bagName}:${k}:${line}`;
             const alreadyCaughtByPattern = findSecrets(v).length > 0 || findSecrets(`"${k}": "${v}"`).length > 0;
@@ -958,31 +958,24 @@ export function auditDirectory(targetDir, options = {}) {
     const walk = (dir) => {
       let entries;
       try {
-        entries = fs.readdirSync(dir, { withFileTypes: false });
+        entries = fs.readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
       }
-      entries.sort();
+      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
-      for (const name of entries) {
+      for (const entry of entries) {
+        const name = entry.name;
+        if (entry.isSymbolicLink()) {
+          skippedFiles++;
+          continue;
+        }
+
         const fullPath = path.join(dir, name);
-        const relPosix = toPosix(path.relative(resolvedRoot, fullPath));
 
-        let stat;
-        try {
-          stat = fs.lstatSync(fullPath);
-        } catch {
-          skippedFiles++;
-          continue;
-        }
-
-        if (stat.isSymbolicLink()) {
-          skippedFiles++;
-          continue;
-        }
-
-        if (stat.isDirectory()) {
+        if (entry.isDirectory()) {
           if (SKIP_DIRS.has(name)) continue;
+          const relPosix = toPosix(path.relative(resolvedRoot, fullPath));
           if (!includeFixtures && (relPosix === 'test/fixtures' || relPosix.endsWith('/test/fixtures'))) {
             continue;
           }
@@ -990,8 +983,51 @@ export function auditDirectory(targetDir, options = {}) {
           continue;
         }
 
-        if (!stat.isFile()) continue;
-        if (!isAuditableRepoFile(relPosix, includeFixtures)) continue;
+        let stat = null;
+        let relPosix;
+        if (entry.isFile()) {
+          relPosix = toPosix(path.relative(resolvedRoot, fullPath));
+          if (!isAuditableRepoFile(relPosix, includeFixtures)) continue;
+        } else {
+          if (entry.isBlockDevice() || entry.isCharacterDevice() || entry.isFIFO() || entry.isSocket()) {
+            continue;
+          }
+          if (SKIP_DIRS.has(name)) continue;
+          try {
+            stat = fs.lstatSync(fullPath);
+          } catch {
+            skippedFiles++;
+            continue;
+          }
+          if (stat.isSymbolicLink()) {
+            skippedFiles++;
+            continue;
+          }
+          relPosix = toPosix(path.relative(resolvedRoot, fullPath));
+          if (stat.isDirectory()) {
+            if (!includeFixtures && (relPosix === 'test/fixtures' || relPosix.endsWith('/test/fixtures'))) {
+              continue;
+            }
+            walk(fullPath);
+            continue;
+          }
+          if (!stat.isFile()) continue;
+          if (!isAuditableRepoFile(relPosix, includeFixtures)) continue;
+        }
+
+        if (!stat) {
+          try {
+            stat = fs.lstatSync(fullPath);
+          } catch {
+            skippedFiles++;
+            continue;
+          }
+          if (stat.isSymbolicLink()) {
+            skippedFiles++;
+            continue;
+          }
+          if (!stat.isFile()) continue;
+        }
 
         if (scannedFiles >= maxFiles || stat.size > maxFileBytes) {
           skippedFiles++;
