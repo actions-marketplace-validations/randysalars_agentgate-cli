@@ -623,9 +623,27 @@ function auditInstructionDoc(filename, content, findings) {
 function auditWorkflowYaml(filename, content, findings) {
   const lines = content.split(/\r?\n/);
 
+  let envBlockIndent = null;
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const lineNum = i + 1;
+    const trimmed = line.trim();
+    const indent = line.length - line.trimStart().length;
+
+    if (trimmed.length > 0 && !trimmed.startsWith('#')) {
+      if (envBlockIndent !== null && indent <= envBlockIndent) {
+        envBlockIndent = null;
+      }
+      const envKeyMatch = line.match(/^(\s*(?:-\s+)?)env\s*:\s*(?:#.*)?$/);
+      if (envKeyMatch) {
+        envBlockIndent = envKeyMatch[1].length;
+      }
+    }
+    const inSafeEnvBlock =
+      envBlockIndent !== null &&
+      indent > envBlockIndent &&
+      /^[A-Za-z_][A-Za-z0-9_]*\s*:/.test(trimmed);
 
     const secrets = findSecrets(line);
     if (secrets.length > 0) {
@@ -662,7 +680,7 @@ function auditWorkflowYaml(filename, content, findings) {
       }
     }
 
-    if (UNTRUSTED_WORKFLOW_EXPR_RE.test(line)) {
+    if (!trimmed.startsWith('#') && !inSafeEnvBlock && UNTRUSTED_WORKFLOW_EXPR_RE.test(line)) {
       findings.push(
         createFinding({
           id: 'AG-INJ-001',

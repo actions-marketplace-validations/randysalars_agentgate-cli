@@ -1,6 +1,10 @@
 {
   "name": "agentgate-audit",
   "compatibility_date": "2026-12-06",
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "agentgate.salars.net", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./web",
     "not_found_handling": "404-page"
