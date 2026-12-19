@@ -89,7 +89,15 @@ Outputs exposed by the action: `score` (`0-100`), `grade` (`A-F`), and `findings
 
 ## Human-in-the-Loop (HITL) Approval Queue Quickstart
 
-When running the HTTP MCP proxy with `--enable-approvals` (local queue) or `--approval-relay <url>` (synchronized Slack HITL relay), tool calls matching `require_approval` return a redacted approval ticket ID (`JSON-RPC` error `-32005`) with a cryptographic SHA-256 `(toolName, args)` fingerprint. For Slack-based operator reviews, pair the proxy with the companion Cloudflare Workers Slack approval relay ([agentgate-relay](https://github.com/randysalars/agentgate-relay), live simulator at https://agentgate-relay.randy-232.workers.dev) using `--approval-relay <your-worker-url>` and `--approval-relay-token-env RELAY_API_TOKEN`. Operators inspect and resolve pending tickets from the CLI:
+When running the HTTP MCP proxy with `--enable-approvals` (local queue) or `--approval-relay <url>` (synchronized Slack HITL relay), tool calls matching `require_approval` return a redacted approval ticket ID (`JSON-RPC` error `-32005`) with a cryptographic SHA-256 `(toolName, args)` fingerprint.
+
+### Managed Hosted Relay Plans (Zero Cloudflare Maintenance)
+- **Hosted Team Relay ($49/mo — 10,000 tickets/mo, 30-day ledger):** [Subscribe via Stripe](https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f)
+- **Hosted Org Relay ($199/mo — 100,000 tickets/mo, 90-day ledger):** [Subscribe via Stripe](https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g)
+- **Hosted Enterprise Relay ($999/mo — 1,000,000 tickets/mo, SOC2/ISO compliance report):** [Subscribe via Stripe](https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k)
+- **Post-Checkout Token Claim:** Redeem your single-use `RELAY_API_TOKEN` at https://agentgate-relay.randy-232.workers.dev/v1/claim, or deploy self-hosted (MIT) from [agentgate-relay](https://github.com/randysalars/agentgate-relay).
+
+For Slack-based operator reviews, pair the proxy with the companion Cloudflare Workers Slack approval relay ([agentgate-relay](https://github.com/randysalars/agentgate-relay), live simulator at https://agentgate-relay.randy-232.workers.dev) using `--approval-relay <your-worker-url>` and `--approval-relay-token-env RELAY_API_TOKEN`. Operators inspect and resolve pending tickets from the CLI:
 
 ```bash
 # 1. Start the HTTP MCP proxy with synchronized HITL relay approvals
