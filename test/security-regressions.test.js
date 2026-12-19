@@ -153,6 +153,50 @@ test('auditWorkflowYaml catches npx -y and npx --yes unpinned packages and dupli
   assert.equal(dupFindings.length, 2, 'Both servers with hardcoded CUSTOM_TOKEN must be flagged');
 });
 
+test('auditWorkflowYaml allows safe env: bindings for untrusted event fields while flagging inline run: interpolation', () => {
+  const safeWorkflow = [
+    'name: Safe Labeler',
+    'on: pull_request',
+    'permissions:',
+    '  pull-requests: write',
+    'jobs:',
+    '  label:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - name: Check title safely',
+    '        env:',
+    '          PR_TITLE: ${{ github.event.pull_request.title }}',
+    '        run: |',
+    '          echo "$PR_TITLE"',
+  ].join('\n');
+
+  const safeInj = auditConfigContent('.github/workflows/safe.yml', safeWorkflow).filter(
+    (f) => f.id === 'AG-INJ-001',
+  );
+  assert.equal(safeInj.length, 0, 'Safe env: binding should not trigger AG-INJ-001');
+
+  const unsafeWorkflow = [
+    'name: Unsafe Labeler',
+    'on: pull_request',
+    'permissions:',
+    '  pull-requests: write',
+    'jobs:',
+    '  label:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - name: Inline interpolation',
+    '        env:',
+    '          SAFE_TITLE: ${{ github.event.pull_request.title }}',
+    '        run: |',
+    '          echo "${{ github.event.pull_request.title }}"',
+  ].join('\n');
+
+  const unsafeInj = auditConfigContent('.github/workflows/unsafe.yml', unsafeWorkflow).filter(
+    (f) => f.id === 'AG-INJ-001',
+  );
+  assert.equal(unsafeInj.length, 1, 'Inline run: interpolation must still trigger AG-INJ-001');
+});
+
 test('CLI parseArgs handles -- values, rejects missing required values, and rejects unknown --hook targets', () => {
   // Value starting with -- must be parsed as the command value
   const out = execFileSync(
