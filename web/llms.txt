@@ -6,11 +6,14 @@
 - Audit repository: `npx git+https://github.com/randysalars/agentgate-cli.git audit . --fail-on high`
 - Check command firewall: `npx git+https://github.com/randysalars/agentgate-cli.git check --command "DROP TABLE users;" --json`
 - Lock MCP tool schemas: `npx git+https://github.com/randysalars/agentgate-cli.git lock tools.json --out agentgate.lock.json`
-- Zero-Upload Browser Workbench: https://agentgate-audit.randy-232.workers.dev/
+- Zero-Upload Browser Workbench: https://agentgate.salars.net/
 
 ## Hosted Slack HITL Approval Relay (agentgate-relay)
+- Hosted Plans & Simulator: https://relay.salars.net/
 - Hosted Team Relay ($49/mo, 10,000 tickets/mo): https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f
+- Hosted Team Relay Annual ($490/yr, 2 months free): https://buy.stripe.com/8x2dRa92ke0J1uAdqb2Fa0l
 - Hosted Org Relay ($199/mo, 100,000 tickets/mo): https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g
+- Hosted Org Relay Annual ($1,990/yr, 2 months free): https://buy.stripe.com/14AfZi3I0e0J4GM3PB2Fa0m
 - Hosted Enterprise Relay ($999/mo, 1,000,000 tickets/mo, SOC2/ISO): https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k
-- Claim single-use API token: https://agentgate-relay.randy-232.workers.dev/v1/claim
-- Connect proxy: `npx git+https://github.com/randysalars/agentgate-cli.git proxy --mode http --upstream-url http://127.0.0.1:3000/mcp --approval-relay https://agentgate-relay.randy-232.workers.dev --approval-relay-token-env RELAY_API_TOKEN`
+- Claim single-use API token: https://relay.salars.net/v1/claim
+- Connect proxy: `npx git+https://github.com/randysalars/agentgate-cli.git proxy --mode http --upstream-url http://127.0.0.1:3000/mcp --approval-relay https://relay.salars.net --approval-relay-token-env RELAY_API_TOKEN`

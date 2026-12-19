@@ -577,6 +577,11 @@ async function handleProxy(flags, multiFlags) {
   });
 
   console.log(`AgentGate HTTP proxy listening on ${srv.url} -> ${upstreamUrl}`);
+  if (enableApprovals && !approvalClient && !webhookUrl) {
+    console.error(
+      'Tip: Want Slack HITL approvals with hash-chained audit logs? Connect https://relay.salars.net via --approval-relay.',
+    );
+  }
   const shutdown = async () => {
     await srv.close();
     process.exit(0);

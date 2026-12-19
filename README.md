@@ -2,8 +2,8 @@
 
 Zero-dependency AI agent and MCP security firewall, reserve-before-act budget circuit breaker, schema lockfile guard, and zero-upload browser auditor.
 
-- **Live Zero-Upload Browser Workbench:** https://agentgate-audit.randy-232.workers.dev (`CSP: connect-src 'none'`, zero uploads)
-- **Companion Agent-Ops Suite:** [AgentOps Kit Hub](https://agentops-kit.randy-232.workers.dev), [agentgate-relay](https://github.com/randysalars/agentgate-relay) ([Live Simulator](https://agentgate-relay.randy-232.workers.dev)), [mcpcheck-cli](https://github.com/randysalars/mcpcheck-cli) ([Live](https://mcpcheck-audit.randy-232.workers.dev)), and [swarmtrace-cli](https://github.com/randysalars/swarmtrace-cli) ([Live](https://swarmtrace-audit.randy-232.workers.dev))
+- **Live Zero-Upload Browser Workbench:** https://agentgate.salars.net (`CSP: connect-src 'none'`, zero uploads)
+- **Companion Agent-Ops Suite:** [AgentOps Kit Hub](https://agentops.salars.net), [agentgate-relay](https://github.com/randysalars/agentgate-relay) ([Live Simulator & Plans](https://relay.salars.net)), [mcpcheck-cli](https://github.com/randysalars/mcpcheck-cli) ([Live](https://mcpcheck.salars.net)), and [swarmtrace-cli](https://github.com/randysalars/swarmtrace-cli) ([Live](https://swarmtrace.salars.net))
 - **Run Immediately via GitHub:** `npx git+https://github.com/randysalars/agentgate-cli.git audit .`
 - **Package Name Notice:** Do not run `npx agentgate-cli` from npmjs.org — the unscoped `agentgate-cli` package name on npm belongs to an unrelated third party. Always install from this GitHub repository URL.
 - **Firewall Hardening & B2B Sprint Guide:** [docs/firewall-hardening-and-sprint-guide.md](docs/firewall-hardening-and-sprint-guide.md)
@@ -95,9 +95,9 @@ When running the HTTP MCP proxy with `--enable-approvals` (local queue) or `--ap
 - **Hosted Team Relay ($49/mo — 10,000 tickets/mo, 30-day ledger):** [Subscribe via Stripe](https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f)
 - **Hosted Org Relay ($199/mo — 100,000 tickets/mo, 90-day ledger):** [Subscribe via Stripe](https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g)
 - **Hosted Enterprise Relay ($999/mo — 1,000,000 tickets/mo, SOC2/ISO compliance report):** [Subscribe via Stripe](https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k)
-- **Post-Checkout Token Claim:** Redeem your single-use `RELAY_API_TOKEN` at https://agentgate-relay.randy-232.workers.dev/v1/claim, or deploy self-hosted (MIT) from [agentgate-relay](https://github.com/randysalars/agentgate-relay).
+- **Post-Checkout Token Claim:** Redeem your single-use `RELAY_API_TOKEN` at https://relay.salars.net/v1/claim, or deploy self-hosted (MIT) from [agentgate-relay](https://github.com/randysalars/agentgate-relay).
 
-For Slack-based operator reviews, pair the proxy with the companion Cloudflare Workers Slack approval relay ([agentgate-relay](https://github.com/randysalars/agentgate-relay), live simulator at https://agentgate-relay.randy-232.workers.dev) using `--approval-relay <your-worker-url>` and `--approval-relay-token-env RELAY_API_TOKEN`. Operators inspect and resolve pending tickets from the CLI:
+For Slack-based operator reviews, pair the proxy with the companion Cloudflare Workers Slack approval relay ([agentgate-relay](https://github.com/randysalars/agentgate-relay), live simulator at https://relay.salars.net) using `--approval-relay <your-worker-url>` and `--approval-relay-token-env RELAY_API_TOKEN`. Operators inspect and resolve pending tickets from the CLI:
 
 ```bash
 # 1. Start the HTTP MCP proxy with synchronized HITL relay approvals
@@ -186,7 +186,7 @@ npm run check
 
 ## Deploying the Zero-Upload Web Workbench
 
-The live workbench is deployed at https://agentgate-audit.randy-232.workers.dev from `web/` via `wrangler.jsonc` (`not_found_handling: "404-page"`). `.github/workflows/deploy-worker.yml` deploys automatically on pushes to `master` touching `web/**` or `wrangler.jsonc` once `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets are set (and skips cleanly when unconfigured), or deploy via Wrangler once authenticated:
+The live workbench is deployed at https://agentgate.salars.net from `web/` via `wrangler.jsonc` (`not_found_handling: "404-page"`). `.github/workflows/deploy-worker.yml` deploys automatically on pushes to `master` touching `web/**` or `wrangler.jsonc` once `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets are set (and skips cleanly when unconfigured), or deploy via Wrangler once authenticated:
 
 ```bash
 npx wrangler deploy
